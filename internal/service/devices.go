@@ -17,6 +17,7 @@ type DeviceStore interface {
 	ListDevices(ctx context.Context, userID string) ([]domain.Device, error)
 	GetDevice(ctx context.Context, userID, id string) (domain.Device, error)
 	UpdateDeviceInfo(ctx context.Context, userID, id, platform, model, osVersion string) error
+	SetDeviceBackupPrefs(ctx context.Context, userID, id string, p domain.BackupPrefs) error
 }
 
 // CategoryStat is how many files and bytes of one category a device has.
@@ -153,6 +154,7 @@ func categorize(files []domain.LibraryFile) []CategoryStat {
 // DeviceInfoInput sets what is known about a device. Empty fields keep their value.
 type DeviceInfoInput struct {
 	Platform, Model, OSVersion string
+	BackupPrefs                *domain.BackupPrefs // nil: unchanged
 }
 
 func (d *Devices) UpdateInfo(ctx context.Context, p domain.Principal, id string, in DeviceInfoInput) (domain.Device, error) {
@@ -182,8 +184,19 @@ func (d *Devices) UpdateInfo(ctx context.Context, p domain.Principal, id string,
 		}
 		*f.dst = v
 	}
+	if in.BackupPrefs != nil {
+		if err := in.BackupPrefs.Validate(); err != nil {
+			return domain.Device{}, err
+		}
+	}
 	if err := d.store.UpdateDeviceInfo(ctx, p.User.ID, id, dev.Platform, dev.Model, dev.OSVersion); err != nil {
 		return domain.Device{}, err
+	}
+	if in.BackupPrefs != nil {
+		if err := d.store.SetDeviceBackupPrefs(ctx, p.User.ID, id, *in.BackupPrefs); err != nil {
+			return domain.Device{}, err
+		}
+		dev.BackupPrefs = in.BackupPrefs
 	}
 	return dev, nil
 }

@@ -35,15 +35,16 @@ func (c *deviceController) list(w http.ResponseWriter, r *http.Request) {
 
 func (c *deviceController) update(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Platform  string `json:"platform"`
-		Model     string `json:"model"`
-		OSVersion string `json:"os_version"`
+		Platform    string           `json:"platform"`
+		Model       string           `json:"model"`
+		OSVersion   string           `json:"os_version"`
+		BackupPrefs *backupPrefsJSON `json:"backup_prefs"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 	if _, err := c.devices.UpdateInfo(r.Context(), principal(r), r.PathValue("id"),
-		service.DeviceInfoInput{Platform: req.Platform, Model: req.Model, OSVersion: req.OSVersion}); err != nil {
+		service.DeviceInfoInput{Platform: req.Platform, Model: req.Model, OSVersion: req.OSVersion, BackupPrefs: req.BackupPrefs.toDomain()}); err != nil {
 		c.srv.fail(w, r, err)
 		return
 	}

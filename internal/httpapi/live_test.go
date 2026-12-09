@@ -181,3 +181,40 @@ func TestAndroidPairingUnavailable(t *testing.T) {
 		t.Fatalf("unavailable: %d %v", r.status, r.body)
 	}
 }
+
+func TestDeviceBackupPrefs(t *testing.T) {
+	e := newLiveEnv(t, time.Minute, nil, "")
+	e.addUser("g@example.com", "giulia password 1", false)
+	g := e.login("g@example.com", "giulia password 1")
+	e.sendPlain(g, "Pixel", map[string]string{"a.txt": "a"}, false)
+	d := e.do("GET", "/v1/devices", g, nil).body["devices"].([]any)[0].(map[string]any)
+	if _, ok := d["backup_prefs"]; ok {
+		t.Fatalf("prefs before any choice: %v", d)
+	}
+	id := d["id"].(string)
+	prefs := map[string]any{"sections": []string{"photos", "downloads"}, "mode": "plain", "photos": "date"}
+	if r := e.do("PATCH", "/v1/devices/"+id, g, map[string]any{"backup_prefs": prefs}); r.status != 204 {
+		t.Fatalf("save: %d %v", r.status, r.body)
+	}
+	d = e.do("GET", "/v1/devices", g, nil).body["devices"].([]any)[0].(map[string]any)
+	got := d["backup_prefs"].(map[string]any)
+	if got["photos"] != "date" || got["mode"] != "plain" || len(got["sections"].([]any)) != 2 {
+		t.Fatalf("saved prefs: %v", got)
+	}
+	for _, bad := range []map[string]any{
+		{"sections": []string{"photos", "photos"}, "mode": "plain", "photos": "date"},
+		{"sections": []string{"apps"}, "mode": "plain", "photos": "date"},
+		{"sections": []string{}, "mode": "zip", "photos": "date"},
+		{"sections": []string{}, "mode": "plain", "photos": "random"},
+	} {
+		if r := e.do("PATCH", "/v1/devices/"+id, g, map[string]any{"backup_prefs": bad}); r.status != 400 {
+			t.Fatalf("bad prefs %v accepted: %d", bad, r.status)
+		}
+	}
+	// Changing the model keeps the prefs.
+	e.do("PATCH", "/v1/devices/"+id, g, map[string]any{"model": "Pixel 8"})
+	d = e.do("GET", "/v1/devices", g, nil).body["devices"].([]any)[0].(map[string]any)
+	if d["backup_prefs"].(map[string]any)["photos"] != "date" || d["model"] != "Pixel 8" {
+		t.Fatalf("after model change: %v", d)
+	}
+}

@@ -19,8 +19,19 @@ const LEGACY_SAVED = "wub.openUpload"; // older versions: no owner, so it is dro
 
 export type ItemState = "waiting" | "sending" | "done" | "rejected" | "error" | "unchanged" | "conflict";
 
+/**
+ * What an item sends: a File chosen in the browser, or a file read from a phone
+ * (phoneFiles.ts). slice may be asynchronous; chunks are asked for in order.
+ */
+export interface FileSource {
+  readonly size: number;
+  /** Milliseconds since 1970. */
+  readonly lastModified: number;
+  slice(start: number, end: number): Blob | Promise<Blob>;
+}
+
 export interface Item {
-  file: File;
+  file: FileSource;
   path: string;
   sent: number;
   state: ItemState;
@@ -261,8 +272,10 @@ export class Uploader {
     while (offset < item.file.size) {
       const end = Math.min(offset + CHUNK, item.file.size);
       const url = `/v1/uploads/${uploadID}/files/${fileID}?offset=${offset}`;
+      // Reading the source is not retried: a phone unplugged or a file gone fails the item.
+      const chunk = await item.file.slice(offset, end);
       try {
-        const res = await putChunk(url, item.file.slice(offset, end), (n) => {
+        const res = await putChunk(url, chunk, (n) => {
           item.sent = offset + n;
           this.onChange();
         }, this.abort.signal);

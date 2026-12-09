@@ -3,20 +3,27 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/giorey01/webuniversalbackup/internal/domain"
 )
 
-const deviceColumns = `id, user_id, name, platform, model, os_version, created_at, last_seen_at, serial`
+const deviceColumns = `id, user_id, name, platform, model, os_version, created_at, last_seen_at, serial, backup_prefs`
 
 func scanDevice(row interface{ Scan(...any) error }) (domain.Device, error) {
 	var d domain.Device
 	var created string
-	var seen, serial sql.NullString
-	err := row.Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.Model, &d.OSVersion, &created, &seen, &serial)
+	var seen, serial, prefs sql.NullString
+	err := row.Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.Model, &d.OSVersion, &created, &seen, &serial, &prefs)
 	d.Serial = serial.String
+	if prefs.Valid {
+		var p domain.BackupPrefs
+		if json.Unmarshal([]byte(prefs.String), &p) == nil {
+			d.BackupPrefs = &p
+		}
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Device{}, ErrNotFound
 	}
@@ -71,6 +78,16 @@ func (s *Store) GetDevice(ctx context.Context, userID, id string) (domain.Device
 func (s *Store) UpdateDeviceInfo(ctx context.Context, userID, id, platform, model, osVersion string) error {
 	return expectOne(s.db.ExecContext(ctx, `UPDATE devices SET platform = ?, model = ?, os_version = ?
 		WHERE user_id = ? AND id = ?`, platform, model, osVersion, userID, id))
+}
+
+// SetDeviceBackupPrefs records the choices of the device's last phone backup.
+func (s *Store) SetDeviceBackupPrefs(ctx context.Context, userID, id string, p domain.BackupPrefs) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return expectOne(s.db.ExecContext(ctx, `UPDATE devices SET backup_prefs = ? WHERE user_id = ? AND id = ?`,
+		string(raw), userID, id))
 }
 
 // DeviceBySerial finds the user's device tied to a hardware id.

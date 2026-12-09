@@ -597,7 +597,7 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Set a device's platform, model and system version
+         * Set a device's platform, model, system version and phone backup choices
          * @description Empty or missing fields keep their value. The name cannot change.
          */
         patch: operations["updateDevice"];
@@ -1039,6 +1039,19 @@ export interface components {
             /** @description New data stored after deduplication and compression. */
             data_added: number;
         };
+        /**
+         * @description What to back up from a phone and how. Sections: photos (DCIM, Pictures,
+         *     Movies), chats (WhatsApp and Telegram media), documents (Documents),
+         *     downloads (Download), audio (Music, Recordings, Podcasts). Photos are laid
+         *     out by album (Foto/<album>/…) or by date (Foto/<year>/<month>/…).
+         */
+        BackupPrefs: {
+            sections: ("photos" | "chats" | "documents" | "downloads" | "audio")[];
+            /** @enum {string} */
+            mode: "plain" | "encrypted";
+            /** @enum {string} */
+            photos: "album" | "date";
+        };
         Sighting: {
             /** @description Android serial number or iPhone UDID. */
             serial: string;
@@ -1106,6 +1119,8 @@ export interface components {
             categories: components["schemas"]["CategoryStat"][];
             /** @description Hardware id of the phone, once a detector has seen it; empty before. */
             serial: string;
+            /** @description The choices of the last phone backup; missing before the first. */
+            backup_prefs?: components["schemas"]["BackupPrefs"];
         };
         LibraryFile: {
             path: string;
@@ -2351,6 +2366,7 @@ export interface operations {
                     platform?: "unknown" | "android" | "ios" | "ipados" | "browser";
                     model?: string;
                     os_version?: string;
+                    backup_prefs?: components["schemas"]["BackupPrefs"];
                 };
             };
         };

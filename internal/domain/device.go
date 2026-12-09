@@ -36,6 +36,8 @@ type Device struct {
 	CreatedAt  time.Time
 	LastSeenAt *time.Time // last upload or detection
 	Serial     string     // hardware id once a detector has seen it; empty before
+	// BackupPrefs: the choices of the last phone backup; nil before the first.
+	BackupPrefs *BackupPrefs
 }
 
 // File categories, for storage breakdowns and archive filters.
@@ -74,4 +76,51 @@ func CategoryOf(p string) string {
 		return CategoryDocuments
 	}
 	return CategoryOther
+}
+
+// Sections of a phone a backup can read, and how photos are laid out in the archive.
+const (
+	SectionPhotos    = "photos"    // DCIM, Pictures, Movies
+	SectionChats     = "chats"     // WhatsApp and Telegram media
+	SectionDocuments = "documents" // Documents
+	SectionDownloads = "downloads" // Download
+	SectionAudio     = "audio"     // Music, Recordings, Podcasts
+
+	PhotosByAlbum = "album" // Foto/<album>/...
+	PhotosByDate  = "date"  // Foto/<year>/<month>/...
+)
+
+var PhoneSections = []string{SectionPhotos, SectionChats, SectionDocuments, SectionDownloads, SectionAudio}
+
+// BackupPrefs is what the user chose for the last backup of a phone; the next
+// backup starts from it.
+type BackupPrefs struct {
+	Sections []string `json:"sections"`
+	Mode     string   `json:"mode"`   // StoragePlain or StorageEncrypted
+	Photos   string   `json:"photos"` // PhotosByAlbum or PhotosByDate
+}
+
+// Validate checks every field against the known values.
+func (p BackupPrefs) Validate() error {
+	if len(p.Sections) > len(PhoneSections) {
+		return Invalid("invalid_backup_prefs", "Too many sections.")
+	}
+	seen := map[string]bool{}
+	for _, s := range p.Sections {
+		known := false
+		for _, k := range PhoneSections {
+			known = known || s == k
+		}
+		if !known || seen[s] {
+			return Invalid("invalid_backup_prefs", "Sections must be distinct values among photos, chats, documents, downloads and audio.")
+		}
+		seen[s] = true
+	}
+	if p.Mode != StoragePlain && p.Mode != StorageEncrypted {
+		return Invalid("invalid_backup_prefs", "The mode must be plain or encrypted.")
+	}
+	if p.Photos != PhotosByAlbum && p.Photos != PhotosByDate {
+		return Invalid("invalid_backup_prefs", "Photos must be laid out by album or by date.")
+	}
+	return nil
 }

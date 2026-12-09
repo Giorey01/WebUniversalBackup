@@ -873,7 +873,7 @@ paths:
   /v1/devices/{id}:
     patch:
       operationId: updateDevice
-      summary: Set a device's platform, model and system version
+      summary: Set a device's platform, model, system version and phone backup choices
       description: Empty or missing fields keep their value. The name cannot change.
       parameters:
         - $ref: "#/components/parameters/ID"
@@ -887,6 +887,7 @@ paths:
                 platform: { type: string, enum: [unknown, android, ios, ipados, browser] }
                 model: { type: string, maxLength: 64 }
                 os_version: { type: string, maxLength: 64 }
+                backup_prefs: { $ref: "#/components/schemas/BackupPrefs" }
       responses:
         "204": { description: Updated }
         "400": { $ref: "#/components/responses/Error" }
@@ -1561,6 +1562,23 @@ components:
         bytes: { type: integer, description: Total size of those files. }
         data_added: { type: integer, description: New data stored after deduplication and compression. }
 
+    BackupPrefs:
+      type: object
+      description: |
+        What to back up from a phone and how. Sections: photos (DCIM, Pictures,
+        Movies), chats (WhatsApp and Telegram media), documents (Documents),
+        downloads (Download), audio (Music, Recordings, Podcasts). Photos are laid
+        out by album (Foto/<album>/…) or by date (Foto/<year>/<month>/…).
+      required: [sections, mode, photos]
+      properties:
+        sections:
+          type: array
+          maxItems: 5
+          uniqueItems: true
+          items: { type: string, enum: [photos, chats, documents, downloads, audio] }
+        mode: { type: string, enum: [plain, encrypted] }
+        photos: { type: string, enum: [album, date] }
+
     Sighting:
       type: object
       required: [serial, platform, connection, state]
@@ -1629,6 +1647,9 @@ components:
           type: array
           items: { $ref: "#/components/schemas/CategoryStat" }
         serial: { type: string, description: "Hardware id of the phone, once a detector has seen it; empty before." }
+        backup_prefs:
+          $ref: "#/components/schemas/BackupPrefs"
+          description: The choices of the last phone backup; missing before the first.
 
     LibraryFile:
       type: object

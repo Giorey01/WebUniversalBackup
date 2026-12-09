@@ -2,11 +2,13 @@
 // Chrome and Edge), with the adb protocol. Loaded on demand by usbPhones.ts.
 // The browser keeps its own adb key in IndexedDB: the phone asks once to allow
 // this browser ("Consentire il debug USB?").
-import { Adb, AdbDaemonTransport } from "@yume-chan/adb";
+import { Adb, AdbDaemonTransport, LinuxFileType, type AdbSync } from "@yume-chan/adb";
 import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
 import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
 import type { Sighting } from "../api/client";
 import { INFO_COMMAND, parseInfo } from "./androidInfo";
+import { skipped, type PhoneEntry } from "./phoneSections";
+import { StreamFile } from "./streamFile";
 
 export type UsbState = "connecting" | "unauthorized" | "ready" | "busy" | "error";
 
@@ -97,3 +99,63 @@ export async function closeAll(): Promise<void> {
     await e.adb?.close().catch(() => {});
   }));
 }
+
+// ---------------------------------------------------------------------------
+// Files on the phone's shared storage.
+
+const SDCARD = "/sdcard/";
+
+function adbFor(usbSerial: string): Adb {
+  const adb = open.get(usbSerial)?.adb;
+  if (!adb) throw new Error("Il telefono non è più collegato a questo computer.");
+  return adb;
+}
+
+/** Whether the browser is talking to this phone right now. */
+export function connected(usbSerial: string): boolean {
+  return !!open.get(usbSerial)?.adb;
+}
+
+/** Lists the files under roots (relative to /sdcard), skipping hidden names. Missing roots are ignored. */
+export async function listFiles(usbSerial: string, roots: string[], onProgress?: (files: number) => void): Promise<PhoneEntry[]> {
+  const sync = await adbFor(usbSerial).sync();
+  try {
+    const out: PhoneEntry[] = [];
+    const queue = [...roots];
+    for (let dir = queue.shift(); dir !== undefined; dir = queue.shift()) {
+      let entries;
+      try {
+        entries = await sync.readdir(SDCARD + dir);
+      } catch {
+        continue; // not on this phone, or not readable
+      }
+      for (const en of entries) {
+        if (en.name === "." || en.name === ".." || skipped(en.name)) continue;
+        const p = `${dir}/${en.name}`;
+        if (en.type === LinuxFileType.Directory) queue.push(p);
+        else if (en.type === LinuxFileType.File) out.push({ path: p, size: Number(en.size), mtime: Number(en.mtime) });
+      }
+      onProgress?.(out.length);
+    }
+    return out;
+  } finally {
+    await sync.dispose().catch(() => {});
+  }
+}
+
+/** A file on the phone, read through adb's sync protocol (from its start only). */
+export function phoneFile(usbSerial: string, path: string, size: number, lastModified: number): StreamFile {
+  return new StreamFile(async () => {
+    const sync: AdbSync = await adbFor(usbSerial).sync();
+    const reader = sync.read(SDCARD + path).getReader();
+    return {
+      read: () => reader.read(),
+      close: async () => {
+        await reader.cancel().catch(() => {});
+        await sync.dispose().catch(() => {});
+      },
+    };
+  }, size, lastModified);
+}
+
+export { closeStreamFiles as closeFiles } from "./streamFile";

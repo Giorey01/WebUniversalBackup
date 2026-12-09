@@ -49,6 +49,7 @@ const messages: Record<string, string> = {
   invalid_device_name: "Il nome del dispositivo non può contenere \"/\" o \"\\\" né iniziare con un punto.",
   invalid_mode: "Modalità di salvataggio non valida.",
   invalid_platform: "Sistema non valido.",
+  invalid_backup_prefs: "Preferenze di backup non valide.",
   invalid_selection: "Seleziona almeno un file.",
   email_taken: "Esiste già un utente con questa email.",
   self_lockout: "Non puoi farlo sul tuo stesso account.",

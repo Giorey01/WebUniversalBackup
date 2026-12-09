@@ -155,20 +155,34 @@ func toCategoriesJSON(cs []service.CategoryStat) []categoryJSON {
 }
 
 type deviceJSON struct {
-	ID            string         `json:"id"`
-	Name          string         `json:"name"`
-	Platform      string         `json:"platform"`
-	Model         string         `json:"model"`
-	OSVersion     string         `json:"os_version"`
-	CreatedAt     time.Time      `json:"created_at"`
-	LastSeenAt    *time.Time     `json:"last_seen_at,omitempty"`
-	LastBackupAt  *time.Time     `json:"last_backup_at,omitempty"`
-	PlainFiles    int64          `json:"plain_files"`
-	PlainBytes    int64          `json:"plain_bytes"`
-	Snapshots     int            `json:"snapshots"`
-	SnapshotBytes int64          `json:"snapshot_bytes"`
-	Categories    []categoryJSON `json:"categories"`
-	Serial        string         `json:"serial"`
+	ID            string           `json:"id"`
+	Name          string           `json:"name"`
+	Platform      string           `json:"platform"`
+	Model         string           `json:"model"`
+	OSVersion     string           `json:"os_version"`
+	CreatedAt     time.Time        `json:"created_at"`
+	LastSeenAt    *time.Time       `json:"last_seen_at,omitempty"`
+	LastBackupAt  *time.Time       `json:"last_backup_at,omitempty"`
+	PlainFiles    int64            `json:"plain_files"`
+	PlainBytes    int64            `json:"plain_bytes"`
+	Snapshots     int              `json:"snapshots"`
+	SnapshotBytes int64            `json:"snapshot_bytes"`
+	Categories    []categoryJSON   `json:"categories"`
+	Serial        string           `json:"serial"`
+	BackupPrefs   *backupPrefsJSON `json:"backup_prefs,omitempty"`
+}
+
+type backupPrefsJSON struct {
+	Sections []string `json:"sections"`
+	Mode     string   `json:"mode"`
+	Photos   string   `json:"photos"`
+}
+
+func (p *backupPrefsJSON) toDomain() *domain.BackupPrefs {
+	if p == nil {
+		return nil
+	}
+	return &domain.BackupPrefs{Sections: append([]string{}, p.Sections...), Mode: p.Mode, Photos: p.Photos}
 }
 
 type devicesResponse struct {
@@ -180,10 +194,14 @@ func toDeviceJSON(d service.DeviceSummary) deviceJSON {
 	if cats == nil {
 		cats = []service.CategoryStat{}
 	}
-	return deviceJSON{ID: d.ID, Name: d.Name, Platform: d.Platform, Model: d.Model, OSVersion: d.OSVersion,
+	out := deviceJSON{ID: d.ID, Name: d.Name, Platform: d.Platform, Model: d.Model, OSVersion: d.OSVersion,
 		CreatedAt: d.CreatedAt.UTC(), LastSeenAt: utcPtr(d.LastSeenAt), LastBackupAt: utcPtr(d.LastBackupAt),
 		PlainFiles: d.PlainFiles, PlainBytes: d.PlainBytes, Snapshots: d.Snapshots, SnapshotBytes: d.SnapshotBytes,
 		Categories: toCategoriesJSON(cats), Serial: d.Serial}
+	if p := d.BackupPrefs; p != nil {
+		out.BackupPrefs = &backupPrefsJSON{Sections: append([]string{}, p.Sections...), Mode: p.Mode, Photos: p.Photos}
+	}
+	return out
 }
 
 func utcPtr(t *time.Time) *time.Time {

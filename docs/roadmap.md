@@ -11,7 +11,10 @@ telefono, mostra cosa c'è di nuovo e, con un clic, ne fa il backup.
 - [x] Card «Connessi ora»: modello, Android, batteria, memoria, collegamento.
 - [x] Backup dal browser scegliendo i file a mano (copia semplice o cifrato),
       con ripresa, simulazione e recupero dopo un errore.
-- [ ] Il backup non usa ancora la connessione adb: i file si scelgono a mano.
+- [x] Backup smart via cavo al PC dal browser (WebUSB): scansione automatica delle
+      sezioni, proposta su «Connessi ora», finestra «Che backup vuoi fare?» con
+      preferenze ricordate per dispositivo, simulazione e upload diretto via adb.
+- [ ] Backup smart senza browser aperto (agente `wub-agent` e Wi-Fi dal server).
 
 ## Decisioni prese
 
@@ -86,18 +89,18 @@ percorsi, stesso confronto con l'ultimo backup.
 ## Fasi
 
 ### Fase 1: scansione e proposta (cavo al PC dal browser)
-- [ ] Elenco file del telefono via adb (sync `LIST`/`STAT`, o `find` + `stat`) per
-      le sezioni; filtri delle cartelle da saltare.
-- [ ] Confronto con l'archivio del dispositivo (API di piano esistente) e riepilogo
+- [x] Elenco file del telefono via adb (`adb sync`) per le sezioni; filtri delle
+      cartelle da saltare.
+- [x] Confronto con l'archivio del dispositivo (API di piano esistente) e riepilogo
       per sezione sulla card «Connessi ora».
-- [ ] Preferenze per dispositivo salvate sul server: sezioni, tipo, disposizione foto.
+- [x] Preferenze per dispositivo salvate sul server: sezioni, tipo, disposizione foto.
 
 ### Fase 2: backup dal browser
-- [ ] Finestra «Che backup vuoi fare?» (sezioni, copia semplice/cifrato, album/tutte,
+- [x] Finestra «Che backup vuoi fare?» (sezioni, copia semplice/cifrato, album/tutte,
       simula/avvia).
-- [ ] Lettura dei file dal telefono con WebUSB e invio con l'uploader esistente
+- [x] Lettura dei file dal telefono con WebUSB e invio con l'uploader esistente
       (ripresa, controllo d'identità dei file, recupero dopo il commit).
-- [ ] Percorsi nell'archivio secondo sezione e disposizione delle foto.
+- [x] Percorsi nell'archivio secondo sezione e disposizione delle foto.
 
 ### Fase 3: agente e Wi-Fi (senza browser aperto)
 - [ ] Il server assegna il backup a chi vede il telefono: job sul server per il
@@ -109,9 +112,8 @@ percorsi, stesso confronto con l'ultimo backup.
 - [ ] iPhone e iPad tramite agente (backup completo cifrato).
 - [ ] iCloud Foto, Google Takeout, storage remoto.
 
-## Domande ancora aperte
+## Decisioni confermate
 
-- Per «tutte insieme»: anno/mese va bene, o preferisci tutte in una sola cartella?
-- Video grandi (oltre qualche GB): includerli sempre, o chiedere sopra una soglia?
-- Le foto cancellate dal telefono restano nell'archivio (oggi: sì, non si cancella
-  mai niente). Confermato?
+- Per «tutte insieme»: ordine per **anno e mese** (`Foto/2026/12/…`).
+- Video grandi: **inclusi sempre** (la finestra mostra quanto pesa ogni sezione).
+- Le foto cancellate dal telefono **restano nell'archivio** (non si cancella mai niente).
