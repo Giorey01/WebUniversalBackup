@@ -69,13 +69,13 @@ func (s *Store) SetRepositorySize(ctx context.Context, userID string, size int64
 
 // --- uploads ---
 
-const uploadColumns = `id, user_id, status, device_name, job_id, created_at, expires_at`
+const uploadColumns = `id, user_id, status, device_name, mode, job_id, created_at, expires_at`
 
 func scanUpload(row interface{ Scan(...any) error }) (domain.Upload, error) {
 	var u domain.Upload
 	var job sql.NullString
 	var created, expires string
-	err := row.Scan(&u.ID, &u.UserID, &u.Status, &u.DeviceName, &job, &created, &expires)
+	err := row.Scan(&u.ID, &u.UserID, &u.Status, &u.DeviceName, &u.Mode, &job, &created, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Upload{}, ErrNotFound
 	}
@@ -86,12 +86,12 @@ func scanUpload(row interface{ Scan(...any) error }) (domain.Upload, error) {
 	return u, nil
 }
 
-func (s *Store) CreateUpload(ctx context.Context, userID, deviceName string, expiresAt time.Time) (domain.Upload, error) {
-	u := domain.Upload{ID: NewID(), UserID: userID, Status: domain.UploadOpen, DeviceName: deviceName,
+func (s *Store) CreateUpload(ctx context.Context, userID, deviceName, mode string, expiresAt time.Time) (domain.Upload, error) {
+	u := domain.Upload{ID: NewID(), UserID: userID, Status: domain.UploadOpen, DeviceName: deviceName, Mode: mode,
 		CreatedAt: time.Now().UTC(), ExpiresAt: expiresAt.UTC()}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO uploads (id, user_id, status, device_name, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		u.ID, u.UserID, u.Status, u.DeviceName, formatTime(u.CreatedAt), formatTime(u.ExpiresAt))
+		INSERT INTO uploads (id, user_id, status, device_name, mode, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.UserID, u.Status, u.DeviceName, u.Mode, formatTime(u.CreatedAt), formatTime(u.ExpiresAt))
 	return u, err
 }
 
@@ -140,7 +140,7 @@ func (s *Store) ExpiredUploads(ctx context.Context, now time.Time) ([]domain.Upl
 // for example because the server restarted during it.
 func (s *Store) StalledUploads(ctx context.Context) ([]domain.Upload, error) {
 	return s.queryUploads(ctx, `
-		SELECT u.id, u.user_id, u.status, u.device_name, u.job_id, u.created_at, u.expires_at
+		SELECT u.id, u.user_id, u.status, u.device_name, u.mode, u.job_id, u.created_at, u.expires_at
 		FROM uploads u JOIN jobs j ON j.id = u.job_id
 		WHERE u.status = ? AND j.status IN (?, ?, ?)`,
 		domain.UploadCommitted, domain.JobFailed, domain.JobCanceled, domain.JobInterrupted)

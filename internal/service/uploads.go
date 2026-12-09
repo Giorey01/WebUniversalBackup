@@ -23,7 +23,7 @@ import (
 
 // UploadStore keeps uploads and the files declared in them.
 type UploadStore interface {
-	CreateUpload(ctx context.Context, userID, deviceName string, expiresAt time.Time) (domain.Upload, error)
+	CreateUpload(ctx context.Context, userID, deviceName, mode string, expiresAt time.Time) (domain.Upload, error)
 	GetUpload(ctx context.Context, userID, id string) (domain.Upload, error)
 	ListUploads(ctx context.Context, userID string, limit int) ([]domain.Upload, error)
 	SetUploadStatus(ctx context.Context, userID, id, from, to, jobID string) error
@@ -107,13 +107,26 @@ func cleanDeviceName(s string) (string, error) {
 	return s, nil
 }
 
-// Create opens an upload. deviceName labels the snapshot, such as "Giulia's iPhone".
-func (u *Uploads) Create(ctx context.Context, p domain.Principal, deviceName string) (domain.Upload, error) {
+// Create opens an upload. deviceName labels the backup, such as "Giulia's iPhone";
+// in plain mode it is also the name of the device folder. mode is
+// domain.StorageEncrypted (the default) or domain.StoragePlain.
+func (u *Uploads) Create(ctx context.Context, p domain.Principal, deviceName, mode string) (domain.Upload, error) {
 	name, err := cleanDeviceName(deviceName)
 	if err != nil {
 		return domain.Upload{}, err
 	}
-	return u.store.CreateUpload(ctx, p.User.ID, name, time.Now().Add(u.cfg.TTL))
+	switch mode {
+	case "":
+		mode = domain.StorageEncrypted
+	case domain.StorageEncrypted:
+	case domain.StoragePlain:
+		if err := validateDeviceDir(name); err != nil {
+			return domain.Upload{}, err
+		}
+	default:
+		return domain.Upload{}, domain.Invalid("invalid_mode", `The mode must be "encrypted" or "plain".`)
+	}
+	return u.store.CreateUpload(ctx, p.User.ID, name, mode, time.Now().Add(u.cfg.TTL))
 }
 
 func (u *Uploads) List(ctx context.Context, p domain.Principal) ([]domain.Upload, error) {
@@ -317,8 +330,9 @@ func (u *Uploads) finishFile(ctx context.Context, up domain.Upload, f domain.Upl
 }
 
 // Commit starts the backup of an upload and closes it to new files. Committing
-// again returns the same job.
-func (u *Uploads) Commit(ctx context.Context, p domain.Principal, uploadID string) (domain.Job, error) {
+// again returns the same job. With dryRun the job only reports what the backup
+// would do: the upload stays open and nothing is stored.
+func (u *Uploads) Commit(ctx context.Context, p domain.Principal, uploadID string, dryRun bool) (domain.Job, error) {
 	unlock := u.uploadLocks.Lock(uploadID)
 	defer unlock()
 	up, err := u.get(ctx, p, uploadID)
@@ -327,6 +341,9 @@ func (u *Uploads) Commit(ctx context.Context, p domain.Principal, uploadID strin
 	}
 	switch up.Status {
 	case domain.UploadCommitted, domain.UploadDone:
+		if dryRun {
+			return domain.Job{}, errClosed(up)
+		}
 		return u.jobs.Get(ctx, p.User.ID, up.JobID)
 	case domain.UploadOpen:
 	default:
@@ -339,10 +356,13 @@ func (u *Uploads) Commit(ctx context.Context, p domain.Principal, uploadID strin
 	if len(files) == 0 {
 		return domain.Job{}, domain.Invalid("empty_upload", "Add at least one file before starting the backup.")
 	}
-	params, _ := json.Marshal(map[string]string{"upload_id": uploadID})
+	params, _ := json.Marshal(uploadBackupParams{UploadID: uploadID, DryRun: dryRun})
 	job, _, err := u.jobs.CreateInternal(ctx, p.User.ID, UploadBackupKind, params, "")
 	if err != nil {
 		return domain.Job{}, err
+	}
+	if dryRun {
+		return job, nil
 	}
 	if err := u.store.SetUploadStatus(ctx, p.User.ID, uploadID, domain.UploadOpen, domain.UploadCommitted, job.ID); err != nil {
 		return domain.Job{}, err
@@ -402,10 +422,12 @@ func (u *Uploads) Sweep(ctx context.Context) error {
 type UploadBackupJob struct {
 	Uploads *Uploads
 	Repos   *Repositories
+	Library *Library
 }
 
 type uploadBackupParams struct {
 	UploadID string `json:"upload_id"`
+	DryRun   bool   `json:"dry_run,omitempty"`
 }
 
 func (j UploadBackupJob) ValidateParams(raw json.RawMessage) error {
@@ -425,10 +447,21 @@ func (j UploadBackupJob) Run(ctx context.Context, run jobs.Run) (out jobs.Outcom
 	if err != nil {
 		return jobs.Outcome{}, fmt.Errorf("load upload: %w", err)
 	}
-	if up.Status != domain.UploadCommitted || up.JobID != run.Job.ID {
+	if params.DryRun {
+		if up.Status != domain.UploadOpen {
+			return jobs.Outcome{}, errors.New("this upload is no longer open")
+		}
+		// Nothing below moves or deletes staged files in a dry run, and the
+		// upload stays open; hold its lock so new chunks do not race the hashing.
+		unlock := u.uploadLocks.Lock(up.ID)
+		defer unlock()
+	} else if up.Status != domain.UploadCommitted || up.JobID != run.Job.ID {
 		return jobs.Outcome{}, errors.New("this upload is not waiting for this job")
 	}
 	defer func() {
+		if params.DryRun {
+			return
+		}
 		if err != nil { // let the user commit again; staged files are kept
 			_ = u.store.SetUploadStatus(context.WithoutCancel(ctx), userID, up.ID, domain.UploadCommitted, domain.UploadOpen, "")
 		}
@@ -440,6 +473,7 @@ func (j UploadBackupJob) Run(ctx context.Context, run jobs.Run) (out jobs.Outcom
 	}
 	dir := u.stagingDir(up.ID)
 	var exclusions []domain.Exclusion
+	var ready []domain.UploadFile
 	var complete, totalBytes int64
 	for _, f := range files {
 		local := filepath.Join(dir, filepath.FromSlash(f.Path))
@@ -449,19 +483,27 @@ func (j UploadBackupJob) Run(ctx context.Context, run jobs.Run) (out jobs.Outcom
 		case domain.FilePending:
 			exclusions = append(exclusions, domain.Exclusion{Item: "/" + f.Path,
 				Reason: fmt.Sprintf("upload incomplete: %d of %d bytes received", f.Received, f.Size)})
-			_ = os.Remove(local) // a partial file must not end up in the backup
+			if !params.DryRun {
+				_ = os.Remove(local) // a partial file must not end up in the backup
+			}
 		case domain.FileComplete:
 			if st, err := os.Stat(local); err != nil || st.Size() != f.Size {
 				exclusions = append(exclusions, domain.Exclusion{Item: "/" + f.Path, Reason: "the stored copy is missing or damaged"})
-				_ = os.Remove(local)
+				if !params.DryRun {
+					_ = os.Remove(local)
+				}
 				continue
 			}
 			complete++
 			totalBytes += f.Size
+			ready = append(ready, f)
 		}
 	}
 	if complete == 0 {
 		return jobs.Outcome{}, fmt.Errorf("no file was uploaded completely, so nothing was backed up (%d files not included)", len(exclusions))
+	}
+	if up.Mode == domain.StoragePlain {
+		return j.runPlain(ctx, run, up, dir, ready, exclusions, params.DryRun)
 	}
 
 	run.Report(jobs.Progress{Phase: "opening repository"})
@@ -470,8 +512,9 @@ func (j UploadBackupJob) Run(ctx context.Context, run jobs.Run) (out jobs.Outcom
 		return jobs.Outcome{}, err
 	}
 	res, err := archive.Backup(ctx, dir, restic.BackupOptions{
-		Host: up.DeviceName,
-		Tags: []string{"wub:source=browser", "wub:upload=" + up.ID},
+		Host:   up.DeviceName,
+		Tags:   []string{"wub:source=browser", "wub:upload=" + up.ID},
+		DryRun: params.DryRun,
 	}, func(s restic.Status) {
 		run.Report(jobs.Progress{Phase: "backing up", Done: s.FilesDone, Total: s.TotalFiles, Unit: "files",
 			BytesDone: s.BytesDone, BytesTotal: s.TotalBytes})
@@ -481,6 +524,19 @@ func (j UploadBackupJob) Run(ctx context.Context, run jobs.Run) (out jobs.Outcom
 	}
 	for _, s := range res.Skipped {
 		exclusions = append(exclusions, domain.Exclusion{Item: s.Item, Reason: "could not be read: " + s.Message})
+	}
+
+	if params.DryRun {
+		run.Report(jobs.Progress{Phase: "done", Done: complete, Total: complete, Unit: "files", BytesDone: totalBytes, BytesTotal: totalBytes})
+		return jobs.Outcome{
+			Result: map[string]any{
+				"dry_run": true, "mode": up.Mode, "device": up.DeviceName, "upload_id": up.ID,
+				"files": res.Summary.TotalFilesProcessed, "bytes": res.Summary.TotalBytesProcessed,
+				"files_new": res.Summary.FilesNew, "files_changed": res.Summary.FilesChanged,
+				"files_unmodified": res.Summary.FilesUnmodified, "data_added": res.Summary.DataAdded,
+			},
+			Exclusions: exclusions,
+		}, nil
 	}
 
 	// The snapshot exists: from here on, failures are logged, not returned.
@@ -497,10 +553,53 @@ func (j UploadBackupJob) Run(ctx context.Context, run jobs.Run) (out jobs.Outcom
 	run.Report(jobs.Progress{Phase: "done", Done: complete, Total: complete, Unit: "files", BytesDone: totalBytes, BytesTotal: totalBytes})
 	return jobs.Outcome{
 		Result: map[string]any{
-			"snapshot_id": res.SnapshotID, "device": up.DeviceName, "upload_id": up.ID,
+			"mode": up.Mode, "snapshot_id": res.SnapshotID, "device": up.DeviceName, "upload_id": up.ID,
 			"files": res.Summary.TotalFilesProcessed, "bytes": res.Summary.TotalBytesProcessed,
 			"data_added": res.Summary.DataAdded,
 		},
 		Exclusions: exclusions,
 	}, nil
+}
+
+// runPlain stores the upload's complete files in the device folder of plain storage.
+func (j UploadBackupJob) runPlain(ctx context.Context, run jobs.Run, up domain.Upload, dir string,
+	files []domain.UploadFile, exclusions []domain.Exclusion, dryRun bool) (jobs.Outcome, error) {
+	if j.Library == nil {
+		return jobs.Outcome{}, errors.New("plain storage is not configured on this server")
+	}
+	phase := "storing"
+	if dryRun {
+		phase = "comparing"
+	}
+	res, err := j.Library.Import(ctx, up.UserID, up.DeviceName, dir, files, dryRun,
+		func(done, total int, bytesDone, bytesTotal int64) {
+			run.Report(jobs.Progress{Phase: phase, Done: int64(done), Total: int64(total), Unit: "files",
+				BytesDone: bytesDone, BytesTotal: bytesTotal})
+		})
+	if err != nil {
+		return jobs.Outcome{}, err
+	}
+	exclusions = append(exclusions, res.Exclusions...)
+	result := map[string]any{
+		"mode": up.Mode, "device": up.DeviceName, "upload_id": up.ID,
+		"files_new": res.Summary.New, "files_changed": res.Summary.Changed,
+		"files_unmodified": res.Summary.Unchanged, "bytes_stored": res.Summary.BytesToSend,
+		"items": res.Items,
+	}
+	if dryRun {
+		result["dry_run"] = true
+		return jobs.Outcome{Result: result, Exclusions: exclusions}, nil
+	}
+	if len(res.Items) == 0 {
+		return jobs.Outcome{}, fmt.Errorf("no file could be stored (%d files not included)", len(exclusions))
+	}
+	u := j.Uploads
+	bg := context.WithoutCancel(ctx)
+	if err := u.store.SetUploadStatus(bg, up.UserID, up.ID, domain.UploadCommitted, domain.UploadDone, ""); err != nil {
+		u.log.Error("mark upload done", "upload_id", up.ID, "err", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		u.log.Error("remove staged files", "upload_id", up.ID, "err", err)
+	}
+	return jobs.Outcome{Result: result, Exclusions: exclusions}, nil
 }

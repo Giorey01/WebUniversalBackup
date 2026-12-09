@@ -1,13 +1,13 @@
 // Upload engine: declares files, sends them in chunks and resumes after network
 // errors or a page reload, using what the server says it already has.
-import { api, unwrap, ApiError, type Upload, type UploadFile, type Job } from "../api/client";
+import { api, unwrap, ApiError, type Upload, type UploadFile, type Job, type StorageMode } from "../api/client";
 
 const CHUNK = 8 << 20; // 8 MiB: small enough to lose little on a dropped mobile connection
 const PARALLEL_FILES = 3;
 const MAX_RETRIES = 8;
 const SAVED = "wub.openUpload";
 
-export type ItemState = "waiting" | "sending" | "done" | "rejected" | "error";
+export type ItemState = "waiting" | "sending" | "done" | "rejected" | "error" | "unchanged";
 
 export interface Item {
   file: File;
@@ -36,7 +36,7 @@ export function itemsFor(files: File[]): Item[] {
   });
 }
 
-export function savedUpload(): { id: string; device: string } | null {
+export function savedUpload(): { id: string; device: string; mode?: StorageMode } | null {
   try {
     return JSON.parse(localStorage.getItem(SAVED) ?? "null");
   } catch {
@@ -89,9 +89,9 @@ export class Uploader {
   }
 
   /** Opens a new upload, or reuses the saved one if it is still open. */
-  async open(device: string): Promise<void> {
+  async open(device: string, mode: StorageMode): Promise<void> {
     const saved = savedUpload();
-    if (saved) {
+    if (saved && saved.device === device && (saved.mode ?? "encrypted") === mode) {
       try {
         const up = await unwrap(api.GET("/v1/uploads/{id}", { params: { path: { id: saved.id } } }));
         if (up.status === "open") {
@@ -103,8 +103,8 @@ export class Uploader {
       }
       forgetSavedUpload();
     }
-    this.upload = await unwrap(api.POST("/v1/uploads", { body: { device_name: device } }));
-    localStorage.setItem(SAVED, JSON.stringify({ id: this.upload.id, device }));
+    this.upload = await unwrap(api.POST("/v1/uploads", { body: { device_name: device, mode } }));
+    localStorage.setItem(SAVED, JSON.stringify({ id: this.upload.id, device, mode }));
   }
 
   /** Declares and sends every item; files the server already has are skipped. */
@@ -114,7 +114,7 @@ export class Uploader {
     const current = await unwrap(api.GET("/v1/uploads/{id}", { params: { path: { id } } }));
     const known = new Map((current.files ?? []).map((f) => [f.path, f]));
 
-    const queue = [...this.items];
+    const queue = this.items.filter((i) => i.state !== "unchanged");
     const worker = async () => {
       for (let item = queue.shift(); item; item = queue.shift()) {
         if (this.abort.signal.aborted) return;
@@ -189,12 +189,39 @@ export class Uploader {
     item.state = "done";
   }
 
-  /** Starts the backup job. */
-  async commit(): Promise<Job> {
-    const job = await unwrap(api.POST("/v1/uploads/{id}/commit", { params: { path: { id: this.upload!.id } } }));
-    forgetSavedUpload();
+  /** Starts the backup job; a dry run only reports and keeps the upload open. */
+  async commit(dryRun = false): Promise<Job> {
+    const job = await unwrap(
+      api.POST("/v1/uploads/{id}/commit", { params: { path: { id: this.upload!.id } }, body: { dry_run: dryRun } }),
+    );
+    if (!dryRun) forgetSavedUpload();
     return job;
   }
+}
+
+/**
+ * Asks the server which items plain storage already has (same size and time),
+ * without sending them, and marks those as unchanged. Returns the summary.
+ */
+export async function planPlain(device: string, items: Item[]) {
+  const res = await unwrap(
+    api.POST("/v1/library/{device}/plan", {
+      params: { path: { device } },
+      body: {
+        files: items.map((i) => ({
+          path: i.path,
+          size: i.file.size,
+          modified_at: new Date(i.file.lastModified).toISOString(),
+        })),
+      },
+    }),
+  );
+  const action = new Map(res.files.map((f) => [f.path, f.action]));
+  for (const i of items) {
+    if (action.get(i.path) === "unchanged") i.state = "unchanged";
+    else if (i.state === "unchanged") i.state = "waiting";
+  }
+  return res.summary;
 }
 
 /** Follows a job with Server-Sent Events until it ends. */

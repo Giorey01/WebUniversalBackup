@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api, unwrap, errorText, ApiError } from "../api/client";
 import { session } from "../lib/session";
@@ -13,6 +13,36 @@ const useRecovery = ref(false);
 const needCode = ref(false);
 const error = ref("");
 const busy = ref(false);
+// A fresh server has no users: the first person to open it creates the administrator.
+const setup = ref(false);
+const password2 = ref("");
+
+onMounted(async () => {
+  try {
+    setup.value = (await unwrap(api.GET("/v1/setup"))).needs_setup;
+  } catch {
+    /* show the normal sign-in */
+  }
+});
+
+async function createAdmin() {
+  error.value = "";
+  if (password.value !== password2.value) {
+    error.value = "Le due password non coincidono.";
+    return;
+  }
+  busy.value = true;
+  try {
+    const res = await unwrap(api.POST("/v1/setup", { body: { email: email.value, password: password.value } }));
+    session.user = res.user;
+    router.replace("/");
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "already_set_up") setup.value = false;
+    error.value = errorText(e);
+  } finally {
+    busy.value = false;
+  }
+}
 
 async function submit() {
   error.value = "";
@@ -42,7 +72,21 @@ async function submit() {
 </script>
 
 <template>
-  <div class="center card">
+  <div v-if="setup" class="center card">
+    <h1>Benvenuto</h1>
+    <p class="muted">Questo server è nuovo. Crea l'account amministratore: potrai poi aggiungere altri utenti.</p>
+    <form @submit.prevent="createAdmin">
+      <label for="semail">Email</label>
+      <input id="semail" v-model="email" type="email" autocomplete="username" required />
+      <label for="spw">Password (almeno 12 caratteri)</label>
+      <input id="spw" v-model="password" type="password" autocomplete="new-password" minlength="12" required />
+      <label for="spw2">Ripeti la password</label>
+      <input id="spw2" v-model="password2" type="password" autocomplete="new-password" required />
+      <p v-if="error" class="error">{{ error }}</p>
+      <div class="row"><button type="submit" :disabled="busy">Crea e accedi</button></div>
+    </form>
+  </div>
+  <div v-else class="center card">
     <h1>Accedi</h1>
     <form @submit.prevent="submit">
       <template v-if="!needCode">

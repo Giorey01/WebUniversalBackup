@@ -47,11 +47,12 @@ func (c *uploadController) list(w http.ResponseWriter, r *http.Request) {
 func (c *uploadController) create(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		DeviceName string `json:"device_name"`
+		Mode       string `json:"mode"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	up, err := c.uploads.Create(r.Context(), principal(r), req.DeviceName)
+	up, err := c.uploads.Create(r.Context(), principal(r), req.DeviceName, req.Mode)
 	if err != nil {
 		c.srv.fail(w, r, err)
 		return
@@ -129,7 +130,13 @@ func (c *uploadController) writeChunk(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *uploadController) commit(w http.ResponseWriter, r *http.Request) {
-	job, err := c.uploads.Commit(r.Context(), principal(r), r.PathValue("id"))
+	var req struct {
+		DryRun bool `json:"dry_run"`
+	}
+	if r.ContentLength != 0 && !decodeJSON(w, r, &req) { // the body is optional
+		return
+	}
+	job, err := c.uploads.Commit(r.Context(), principal(r), r.PathValue("id"), req.DryRun)
 	if err != nil {
 		c.srv.fail(w, r, err)
 		return

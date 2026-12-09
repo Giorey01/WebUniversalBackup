@@ -246,3 +246,26 @@ func TestFailedBackupReopensUpload(t *testing.T) {
 		t.Fatalf("upload not reopened: %v", r.body["status"])
 	}
 }
+
+func TestEncryptedDryRunStoresNothing(t *testing.T) {
+	e := newBackupEnv(t)
+	e.addUser("g@example.com", "giulia password 1", false)
+	g := e.login("g@example.com", "giulia password 1")
+	up := e.do("POST", "/v1/uploads", g, map[string]any{"device_name": "Pixel"}).body["id"].(string)
+	f := e.do("POST", "/v1/uploads/"+up+"/files", g, map[string]any{"path": "a.txt", "size": 5})
+	e.raw("PUT", "/v1/uploads/"+up+"/files/"+f.body["id"].(string)+"?offset=0", g, []byte("hello"))
+	c := e.do("POST", "/v1/uploads/"+up+"/commit", g, map[string]any{"dry_run": true})
+	job := e.waitStatus(g, c.body["id"].(string), "succeeded")
+	if res := job["result"].(map[string]any); res["dry_run"] != true || res["files_new"].(float64) != 1 {
+		t.Fatalf("dry run: %v", res)
+	}
+	if r := e.do("GET", "/v1/snapshots", g, nil); len(r.body["snapshots"].([]any)) != 0 {
+		t.Fatalf("dry run made a snapshot: %v", r.body)
+	}
+	// The upload is still open and can be committed for real.
+	c = e.do("POST", "/v1/uploads/"+up+"/commit", g, nil)
+	e.waitStatus(g, c.body["id"].(string), "succeeded")
+	if r := e.do("GET", "/v1/snapshots", g, nil); len(r.body["snapshots"].([]any)) != 1 {
+		t.Fatalf("real backup: %v", r.body)
+	}
+}

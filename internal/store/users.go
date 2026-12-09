@@ -97,6 +97,23 @@ func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	return out, rows.Err()
 }
 
+// CreateFirstAdmin creates an administrator only if there are no users at all, in
+// one statement, so two concurrent setups cannot both succeed. ErrConflict otherwise.
+func (s *Store) CreateFirstAdmin(ctx context.Context, email, passwordHash string) (domain.User, error) {
+	u := domain.User{ID: NewID(), Email: email, PasswordHash: passwordHash, IsAdmin: true, CreatedAt: time.Now().UTC()}
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO users (id, email, password_hash, is_admin, created_at)
+		SELECT ?, ?, ?, 1, ? WHERE NOT EXISTS (SELECT 1 FROM users)`,
+		u.ID, u.Email, u.PasswordHash, formatTime(u.CreatedAt))
+	if err != nil {
+		return domain.User{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return domain.User{}, ErrConflict
+	}
+	return u, nil
+}
+
 func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)

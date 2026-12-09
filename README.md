@@ -17,10 +17,11 @@ internet. Caddy ottiene da solo il certificato HTTPS.
 ```bash
 cp .env.example .env        # imposta WUB_DOMAIN
 docker compose up -d --build
-docker compose exec server wub-server create-admin --email tu@example.com
 ```
 
-Poi apri `https://<WUB_DOMAIN>` dal telefono o dal computer.
+Poi apri `https://<WUB_DOMAIN>`: al primo accesso la webapp chiede di creare
+l'account amministratore (in alternativa:
+`docker compose exec server wub-server create-admin --email tu@example.com`).
 
 Per una prova sulla tua macchina usa `WUB_DOMAIN=localhost` e apri
 `https://localhost` accettando il certificato locale di Caddy.
@@ -40,6 +41,31 @@ Se il file sparisce o viene sostituito da un altro, il server si rifiuta di part
 invece di crearne uno nuovo.
 
 ## Come si usa
+
+### Due modi di salvare
+
+| | Copia semplice | Cifrato |
+|---|---|---|
+| Dove | Una cartella per dispositivo (`WUB_LIBRARY_DIR/<utente>/<dispositivo>/`) | Repository restic dell'utente |
+| Si apre | Subito, con qualsiasi programma (anche Immich o un file manager) | Dalla webapp o con restic |
+| File cambiati | La versione nuova sostituisce quella vecchia, che resta in `.wub/versions/` | Ogni backup è una versione |
+| Cancellazioni | Mai: un file tolto dal telefono resta nel backup | Solo se elimini tu un backup |
+| Integrità | `.wub/MANIFEST.sha256`, controllabile con `sha256sum -c` | `restic check` |
+
+Lo scegli a ogni caricamento.
+
+### Simulazioni (come `rsync -n`)
+
+- **Controlla cosa manca** (copia semplice): prima di inviare, il server confronta
+  nome, dimensione e data dei file con quelli che ha già (`POST /v1/library/{dispositivo}/plan`)
+  e salta quelli già presenti, senza caricarli.
+- **Simula**: dopo l'invio, `POST /v1/uploads/{id}/commit` con `{"dry_run": true}`
+  calcola i checksum e dice cosa verrebbe aggiunto o sostituito, senza salvare
+  niente. L'upload resta aperto per il backup vero.
+- **Verifica i checksum**: il lavoro `library_verify` rilegge tutti i file delle
+  copie semplici e segnala quelli mancanti o alterati.
+
+### Pagine
 
 - **Carica** (dal telefono): scegli foto, video o una cartella e premi *Invia al
   server*. I file viaggiano a pezzi da 8 MiB: se la connessione cade, il caricamento
@@ -102,8 +128,9 @@ un nuovo tentativo.
 | `succeeded_with_exclusions` | Completato, ma alcune cose non sono state incluse: `result.exclusions` dice quali e perché |
 | `failed`, `canceled`, `interrupted` | Fallito, annullato, server fermato durante il lavoro |
 
-Tipi avviabili con `POST /v1/jobs`: `diagnostics` e `repo_maintenance` (verifica il
-repository e, con `prune: true`, libera lo spazio dei backup eliminati). La
+Tipi avviabili con `POST /v1/jobs`: `diagnostics`, `library_verify` (verifica i
+checksum delle copie semplici) e `repo_maintenance` (verifica il repository e, con
+`prune: true`, libera lo spazio dei backup eliminati). La
 manutenzione non elimina mai backup da sola: con i caricamenti granulari ogni
 backup contiene file diversi, e una politica di conservazione automatica farebbe
 perdere dati.
@@ -116,6 +143,7 @@ perdere dati.
 | `WUB_LISTEN` | `:8080` | Indirizzo di ascolto |
 | `WUB_DATA_DIR` | `/data` | Database, repository, file in arrivo |
 | `WUB_MASTER_KEY_FILE` | `$WUB_DATA_DIR/master.key` | Master key (vedi sopra) |
+| `WUB_LIBRARY_DIR` | `$WUB_DATA_DIR/library` | Copie semplici; può stare su un altro disco |
 | `WUB_RESTIC_BIN` | `restic` | Eseguibile restic |
 | `WUB_WORKERS` | `2` | Lavori eseguiti in parallelo |
 | `WUB_REQUIRE_MFA` | `false` | Se `true`, chi non ha la 2FA può solo attivarla |
@@ -175,7 +203,8 @@ non sono rigenerati.
 ## Piano
 
 1. **Server e API**: account, token, lavori persistenti, Docker. *Fatto.*
-2. **Upload granulare dal browser**, repository restic per utente, ripristino scaricando i file, 2FA, webapp. *Fatto.*
-3. Agente desktop: associazione all'account e backup Android via MTP.
+2. **Upload granulare dal browser**, repository restic per utente, ripristino scaricando i file, 2FA, webapp,
+   copia semplice con checksum e simulazioni. *Fatto.*
+3. Android dal server via debug wireless (stessa rete di casa) e agente desktop per USB.
 4. Agente: backup completo cifrato di iPhone/iPad e prova di ripristino.
-5. iCloud Foto, Google Takeout e storage remoto (S3, SFTP, rclone).
+5. iCloud Foto letto dal server, Google Takeout e storage remoto (S3, SFTP, rclone).

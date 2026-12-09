@@ -23,6 +23,9 @@ type UserRepository interface {
 	SetAdmin(ctx context.Context, userID string, admin bool) error
 	SetDisabled(ctx context.Context, userID string, disabled bool) error
 	DeleteUser(ctx context.Context, userID string) error
+	CountUsers(ctx context.Context) (int, error)
+	// CreateFirstAdmin succeeds only while there are no users (domain.ErrConflict otherwise).
+	CreateFirstAdmin(ctx context.Context, email, passwordHash string) (domain.User, error)
 }
 
 // CredentialRepository stores sessions and API tokens by the hash of their secret.

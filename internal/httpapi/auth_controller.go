@@ -15,6 +15,8 @@ type authController struct {
 
 func (c *authController) routes() []Route {
 	return []Route{
+		{"GET", "/v1/setup", public, c.setupStatus},
+		{"POST", "/v1/setup", public, c.setup},
 		{"POST", "/v1/auth/login", public, c.login},
 		{"POST", "/v1/auth/logout", enrolling, c.logout},
 		{"GET", "/v1/me", enrolling, c.me},
@@ -39,6 +41,36 @@ func (c *authController) login(w http.ResponseWriter, r *http.Request) {
 		c.srv.fail(w, r, err)
 		return
 	}
+	c.signedIn(w, res)
+}
+
+func (c *authController) setupStatus(w http.ResponseWriter, r *http.Request) {
+	needed, err := c.accounts.NeedsSetup(r.Context())
+	if err != nil {
+		c.srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"needs_setup": needed})
+}
+
+func (c *authController) setup(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	res, err := c.accounts.Setup(r.Context(), req.Email, req.Password)
+	if err != nil {
+		c.srv.fail(w, r, err)
+		return
+	}
+	c.signedIn(w, res)
+}
+
+// signedIn sets the session cookie and answers with the session token and user.
+func (c *authController) signedIn(w http.ResponseWriter, res service.LoginResult) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    res.Token,

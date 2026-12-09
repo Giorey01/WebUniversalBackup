@@ -41,6 +41,13 @@ func (f *fakeUsers) UserByID(_ context.Context, id string) (domain.User, error) 
 	return domain.User{}, domain.ErrNotFound
 }
 func (f *fakeUsers) ListUsers(context.Context) ([]domain.User, error) { return nil, nil }
+func (f *fakeUsers) CountUsers(context.Context) (int, error)          { return len(f.byID), nil }
+func (f *fakeUsers) CreateFirstAdmin(ctx context.Context, email, hash string) (domain.User, error) {
+	if len(f.byID) > 0 {
+		return domain.User{}, domain.ErrConflict
+	}
+	return f.CreateUser(ctx, email, hash, true)
+}
 func (f *fakeUsers) update(id string, fn func(*domain.User)) error {
 	u, ok := f.byID[id]
 	if !ok {

@@ -165,6 +165,8 @@ type ItemError struct {
 type BackupOptions struct {
 	Host string
 	Tags []string
+	// DryRun reports what would be stored without writing to the repository.
+	DryRun bool
 }
 
 type BackupResult struct {
@@ -180,6 +182,9 @@ func (r Repo) Backup(ctx context.Context, dir string, opts BackupOptions, onStat
 	args := []string{"backup", "--json", "--host=" + opts.Host}
 	for _, t := range opts.Tags {
 		args = append(args, "--tag="+t)
+	}
+	if opts.DryRun {
+		args = append(args, "--dry-run")
 	}
 	args = append(args, ".")
 	cmd := r.command(ctx, args...)

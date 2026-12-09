@@ -1,0 +1,153 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+
+	"github.com/giorey01/webuniversalbackup/internal/domain"
+)
+
+const libraryColumns = `user_id, device, path, size, mtime, sha256, created_at, updated_at, versions`
+
+func scanLibraryFile(row interface{ Scan(...any) error }) (domain.LibraryFile, error) {
+	var f domain.LibraryFile
+	var mtime, created, updated string
+	err := row.Scan(&f.UserID, &f.Device, &f.Path, &f.Size, &mtime, &f.SHA256, &created, &updated, &f.Versions)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.LibraryFile{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.LibraryFile{}, err
+	}
+	f.ModTime, f.CreatedAt, f.UpdatedAt = parseTime(mtime), parseTime(created), parseTime(updated)
+	return f, nil
+}
+
+// LibraryFiles returns the user's library files of a device among paths, keyed by path.
+func (s *Store) LibraryFiles(ctx context.Context, userID, device string, paths []string) (map[string]domain.LibraryFile, error) {
+	out := make(map[string]domain.LibraryFile, len(paths))
+	const batch = 500 // stay well under SQLite's limit on bound parameters
+	for start := 0; start < len(paths); start += batch {
+		part := paths[start:min(start+batch, len(paths))]
+		args := []any{userID, device}
+		for _, p := range part {
+			args = append(args, p)
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT `+libraryColumns+` FROM library_files
+			WHERE user_id = ? AND device = ? AND path IN (?`+strings.Repeat(`, ?`, len(part)-1)+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			f, err := scanLibraryFile(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[f.Path] = f
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// AllLibraryFiles lists every file of a user's device, sorted by path.
+func (s *Store) AllLibraryFiles(ctx context.Context, userID, device string) ([]domain.LibraryFile, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+libraryColumns+` FROM library_files
+		WHERE user_id = ? AND device = ? ORDER BY path`, userID, device)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.LibraryFile
+	for rows.Next() {
+		f, err := scanLibraryFile(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// SaveLibraryFile records a file stored in the library. When old is not nil, the
+// previous copy was moved to old.StoredPath and is recorded as a version.
+func (s *Store) SaveLibraryFile(ctx context.Context, f domain.LibraryFile, old *domain.LibraryVersion) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	ts := now()
+	if old != nil {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO library_versions (user_id, device, path, stored_path, size, mtime, sha256, archived_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			old.UserID, old.Device, old.Path, old.StoredPath, old.Size, formatTime(old.ModTime), old.SHA256, ts); err != nil {
+			return err
+		}
+	}
+	bump := 0
+	if old != nil {
+		bump = 1
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO library_files (user_id, device, path, size, mtime, sha256, created_at, updated_at, versions)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (user_id, device, path) DO UPDATE SET
+			size = excluded.size, mtime = excluded.mtime, sha256 = excluded.sha256,
+			updated_at = excluded.updated_at, versions = library_files.versions + ?`,
+		f.UserID, f.Device, f.Path, f.Size, formatTime(f.ModTime), f.SHA256, ts, ts, bump, bump); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// LibraryDevices summarizes the user's device folders.
+func (s *Store) LibraryDevices(ctx context.Context, userID string) ([]domain.LibraryDevice, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT device, COUNT(*), COALESCE(SUM(size), 0), MAX(updated_at)
+		FROM library_files WHERE user_id = ? GROUP BY device ORDER BY device`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.LibraryDevice{}
+	for rows.Next() {
+		var d domain.LibraryDevice
+		var updated string
+		if err := rows.Scan(&d.Name, &d.Files, &d.Bytes, &updated); err != nil {
+			return nil, err
+		}
+		d.UpdatedAt = parseTime(updated)
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// LibraryVersions lists the kept older copies of one file, newest first.
+func (s *Store) LibraryVersions(ctx context.Context, userID, device, path string) ([]domain.LibraryVersion, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT user_id, device, path, stored_path, size, mtime, sha256, archived_at
+		FROM library_versions WHERE user_id = ? AND device = ? AND path = ? ORDER BY archived_at DESC`,
+		userID, device, path)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.LibraryVersion
+	for rows.Next() {
+		var v domain.LibraryVersion
+		var mtime, archived string
+		if err := rows.Scan(&v.UserID, &v.Device, &v.Path, &v.StoredPath, &v.Size, &mtime, &v.SHA256, &archived); err != nil {
+			return nil, err
+		}
+		v.ModTime, v.ArchivedAt = parseTime(mtime), parseTime(archived)
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}

@@ -64,6 +64,45 @@ paths:
           content:
             application/yaml: {}
 
+  /v1/setup:
+    get:
+      operationId: getSetupStatus
+      summary: Whether the server still needs its first administrator
+      security: []
+      responses:
+        "200":
+          description: Setup status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [needs_setup]
+                properties:
+                  needs_setup: { type: boolean }
+    post:
+      operationId: setup
+      summary: Create the first administrator and sign in
+      description: Works only while the server has no users; afterwards it answers 409 `already_set_up`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string, minLength: 12, maxLength: 256 }
+      responses:
+        "200":
+          description: Administrator created and signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
   /v1/auth/login:
     post:
       operationId: login
@@ -427,7 +466,18 @@ paths:
                 device_name:
                   type: string
                   maxLength: 64
-                  description: Labels the backup, such as "Giulia's iPhone". Default "browser".
+                  description: |
+                    Labels the backup, such as "Giulia's iPhone". Default "browser".
+                    In `plain` mode it is also the device folder's name, so it cannot
+                    contain "/" or "\" or start with a dot.
+                mode:
+                  type: string
+                  enum: [encrypted, plain]
+                  default: encrypted
+                  description: |
+                    `encrypted`: versioned, deduplicated, encrypted snapshots (restic).
+                    `plain`: files kept as they are in a folder per device, never
+                    deleted; a changed file's previous copy is kept as a version.
       responses:
         "201":
           description: Opened
@@ -553,8 +603,20 @@ paths:
         Starts an `upload_backup` job and returns it. Committing again returns the
         same job. If the job fails or is canceled, the upload opens again so you can
         commit it once more.
+
+        With `dry_run: true` the job only reports what the backup would store
+        (`result.files_new`, `files_changed`, `files_unmodified`): nothing is
+        written and the upload stays open.
       parameters:
         - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dry_run: { type: boolean, default: false }
       responses:
         "202":
           description: The backup job
@@ -567,6 +629,132 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+
+  /v1/library:
+    get:
+      operationId: listLibraryDevices
+      summary: List your device folders in plain storage
+      responses:
+        "200":
+          description: Device folders
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices]
+                properties:
+                  devices:
+                    type: array
+                    items: { $ref: "#/components/schemas/LibraryDevice" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/library/{device}/plan:
+    post:
+      operationId: planLibraryBackup
+      summary: Dry run from file metadata, before uploading
+      description: |
+        Tells which files a plain backup would add (`new`), replace keeping the old
+        copy (`changed`) or skip (`unchanged`). Nothing is changed. Like rsync's
+        quick check, the same size and modification time (to the second) means
+        unchanged; with `sha256` the content is compared instead. At most 100000 files.
+      parameters:
+        - $ref: "#/components/parameters/Device"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [files]
+              properties:
+                files:
+                  type: array
+                  items:
+                    type: object
+                    required: [path, size]
+                    properties:
+                      path: { type: string }
+                      size: { type: integer, minimum: 0 }
+                      modified_at: { type: string, format: date-time }
+                      sha256: { type: string, description: Hex SHA-256 of the content. }
+      responses:
+        "200":
+          description: What a backup would do with each file
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files, summary]
+                properties:
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      required: [path, action]
+                      properties:
+                        path: { type: string }
+                        action: { type: string, enum: [new, changed, unchanged] }
+                  summary:
+                    type: object
+                    required: [new, changed, unchanged, bytes_to_send]
+                    properties:
+                      new: { type: integer }
+                      changed: { type: integer }
+                      unchanged: { type: integer }
+                      bytes_to_send: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+
+  /v1/library/{device}/tree:
+    get:
+      operationId: browseLibrary
+      summary: List a folder of a device in plain storage
+      parameters:
+        - $ref: "#/components/parameters/Device"
+        - name: path
+          in: query
+          description: Absolute path inside the device folder. Default `/`.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The entry at `path` and, for a folder, its contents (folders first)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entry, entries]
+                properties:
+                  entry: { $ref: "#/components/schemas/Entry" }
+                  entries:
+                    type: array
+                    items: { $ref: "#/components/schemas/Entry" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/library/{device}/download:
+    get:
+      operationId: downloadFromLibrary
+      summary: Download a file (supports Range), or a folder as a zip
+      parameters:
+        - $ref: "#/components/parameters/Device"
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The file's bytes, or a zip archive of the folder
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+            application/zip:
+              schema: { type: string, format: binary }
+        "206": { description: Part of the file, for a Range request }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
   /v1/snapshots:
     get:
@@ -781,6 +969,12 @@ components:
       in: path
       required: true
       schema: { type: string }
+    Device:
+      name: device
+      in: path
+      required: true
+      description: The device folder's name.
+      schema: { type: string }
 
   responses:
     Error:
@@ -910,7 +1104,7 @@ components:
       properties:
         kind:
           type: string
-          enum: [diagnostics, repo_maintenance]
+          enum: [diagnostics, repo_maintenance, library_verify]
           description: |
             `diagnostics` checks that the server can run backups.
             `repo_maintenance` verifies your repository and, with `prune`, frees the
@@ -933,13 +1127,14 @@ components:
 
     Upload:
       type: object
-      required: [id, status, device_name, created_at, expires_at]
+      required: [id, status, device_name, mode, created_at, expires_at]
       properties:
         id: { type: string }
         status:
           type: string
           enum: [open, committed, done, aborted, expired]
         device_name: { type: string }
+        mode: { type: string, enum: [encrypted, plain] }
         job_id: { type: string, description: The backup job, once committed. }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
@@ -976,6 +1171,15 @@ components:
         files: { type: integer, description: Files in this backup. }
         bytes: { type: integer, description: Total size of those files. }
         data_added: { type: integer, description: New data stored after deduplication and compression. }
+
+    LibraryDevice:
+      type: object
+      required: [name, files, bytes, updated_at]
+      properties:
+        name: { type: string }
+        files: { type: integer }
+        bytes: { type: integer }
+        updated_at: { type: string, format: date-time }
 
     Entry:
       type: object

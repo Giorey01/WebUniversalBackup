@@ -28,6 +28,11 @@ const p = computed(() => props.job.progress ?? {});
         <span v-if="p.bytes_total"> · {{ bytes(p.bytes_done ?? 0) }} di {{ bytes(p.bytes_total) }}</span>
       </p>
     </template>
+    <p v-if="result.dry_run" class="badge muted">Simulazione: nulla è stato salvato</p>
+    <p v-if="result.files_new !== undefined" class="muted">
+      {{ result.files_new }} nuovi · {{ result.files_changed }} modificati · {{ result.files_unmodified }} invariati
+    </p>
+    <p v-if="result.checked !== undefined" class="muted">{{ result.ok }} file su {{ result.checked }} integri</p>
     <p v-if="result.files !== undefined" class="muted">
       {{ result.files }} file, {{ bytes(result.bytes ?? 0) }} · nuovi dati salvati: {{ bytes(result.data_added ?? 0) }}
     </p>

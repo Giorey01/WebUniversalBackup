@@ -9,6 +9,8 @@ export type Upload = components["schemas"]["Upload"];
 export type UploadFile = components["schemas"]["UploadFile"];
 export type Snapshot = components["schemas"]["Snapshot"];
 export type Entry = components["schemas"]["Entry"];
+export type LibraryDevice = components["schemas"]["LibraryDevice"];
+export type StorageMode = "encrypted" | "plain";
 export type Session = components["schemas"]["Session"];
 export type APIToken = components["schemas"]["APIToken"];
 
@@ -34,6 +36,9 @@ const messages: Record<string, string> = {
   mfa_required: "Inserisci il codice dell'app di autenticazione.",
   invalid_mfa_code: "Codice errato o già usato.",
   weak_password: "La password deve avere almeno 12 caratteri.",
+  already_set_up: "Il server ha già un amministratore: accedi.",
+  invalid_device_name: "Il nome del dispositivo non può contenere \"/\" o \"\\\" né iniziare con un punto.",
+  invalid_mode: "Modalità di salvataggio non valida.",
   email_taken: "Esiste già un utente con questa email.",
   self_lockout: "Non puoi farlo sul tuo stesso account.",
   insufficient_storage: "Il server ha quasi finito lo spazio. Riprova più tardi.",

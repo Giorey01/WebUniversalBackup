@@ -38,6 +38,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether the server still needs its first administrator */
+        get: operations["getSetupStatus"];
+        put?: never;
+        /**
+         * Create the first administrator and sign in
+         * @description Works only while the server has no users; afterwards it answers 409 `already_set_up`.
+         */
+        post: operations["setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/login": {
         parameters: {
             query?: never;
@@ -376,8 +397,86 @@ export interface paths {
          * @description Starts an `upload_backup` job and returns it. Committing again returns the
          *     same job. If the job fails or is canceled, the upload opens again so you can
          *     commit it once more.
+         *
+         *     With `dry_run: true` the job only reports what the backup would store
+         *     (`result.files_new`, `files_changed`, `files_unmodified`): nothing is
+         *     written and the upload stays open.
          */
         post: operations["commitUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List your device folders in plain storage */
+        get: operations["listLibraryDevices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/library/{device}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dry run from file metadata, before uploading
+         * @description Tells which files a plain backup would add (`new`), replace keeping the old
+         *     copy (`changed`) or skip (`unchanged`). Nothing is changed. Like rsync's
+         *     quick check, the same size and modification time (to the second) means
+         *     unchanged; with `sha256` the content is compared instead. At most 100000 files.
+         */
+        post: operations["planLibraryBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/library/{device}/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a folder of a device in plain storage */
+        get: operations["browseLibrary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/library/{device}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a file (supports Range), or a folder as a zip */
+        get: operations["downloadFromLibrary"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -633,7 +732,7 @@ export interface components {
              *     Upload backups (`upload_backup`) start with `POST /v1/uploads/{id}/commit`.
              * @enum {string}
              */
-            kind: "diagnostics" | "repo_maintenance";
+            kind: "diagnostics" | "repo_maintenance" | "library_verify";
             /**
              * @description `diagnostics` takes none. `repo_maintenance` takes `prune` (boolean) and
              *     `read_data_percent` (0 to 100, how much stored data to re-read and verify).
@@ -654,6 +753,8 @@ export interface components {
             /** @enum {string} */
             status: "open" | "committed" | "done" | "aborted" | "expired";
             device_name: string;
+            /** @enum {string} */
+            mode: "encrypted" | "plain";
             /** @description The backup job */
             job_id?: string;
             /** Format: date-time */
@@ -688,6 +789,13 @@ export interface components {
             bytes: number;
             /** @description New data stored after deduplication and compression. */
             data_added: number;
+        };
+        LibraryDevice: {
+            name: string;
+            files: number;
+            bytes: number;
+            /** Format: date-time */
+            updated_at: string;
         };
         Entry: {
             name: string;
@@ -747,6 +855,8 @@ export interface components {
     };
     parameters: {
         ID: string;
+        /** @description The device folder's name. */
+        Device: string;
     };
     requestBodies: never;
     headers: never;
@@ -793,6 +903,57 @@ export interface operations {
                     "application/yaml": unknown;
                 };
             };
+        };
+    };
+    getSetupStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Setup status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        needs_setup: boolean;
+                    };
+                };
+            };
+        };
+    };
+    setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Administrator created and signed in */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     login: {
@@ -1287,8 +1448,20 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Labels the backup, such as "Giulia's iPhone". Default "browser". */
+                    /**
+                     * @description Labels the backup, such as "Giulia's iPhone". Default "browser".
+                     *     In `plain` mode it is also the device folder's name, so it cannot
+                     *     contain "/" or "\" or start with a dot.
+                     */
                     device_name?: string;
+                    /**
+                     * @description `encrypted`: versioned, deduplicated, encrypted snapshots (restic).
+                     *     `plain`: files kept as they are in a folder per device, never
+                     *     deleted; a changed file's previous copy is kept as a version.
+                     * @default encrypted
+                     * @enum {string}
+                     */
+                    mode?: "encrypted" | "plain";
                 };
             };
         };
@@ -1450,7 +1623,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @default false */
+                    dry_run?: boolean;
+                };
+            };
+        };
         responses: {
             /** @description The backup job */
             202: {
@@ -1466,6 +1646,148 @@ export interface operations {
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    listLibraryDevices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Device folders */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        devices: components["schemas"]["LibraryDevice"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    planLibraryBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The device folder's name. */
+                device: components["parameters"]["Device"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    files: {
+                        path: string;
+                        size: number;
+                        /** Format: date-time */
+                        modified_at?: string;
+                        /** @description Hex SHA-256 of the content. */
+                        sha256?: string;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description What a backup would do with each file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        files: {
+                            path: string;
+                            /** @enum {string} */
+                            action: "new" | "changed" | "unchanged";
+                        }[];
+                        summary: {
+                            new: number;
+                            changed: number;
+                            unchanged: number;
+                            bytes_to_send: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+        };
+    };
+    browseLibrary: {
+        parameters: {
+            query?: {
+                /** @description Absolute path inside the device folder. Default `/`. */
+                path?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The device folder's name. */
+                device: components["parameters"]["Device"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entry at `path` and, for a folder, its contents (folders first) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        entry: components["schemas"]["Entry"];
+                        entries: components["schemas"]["Entry"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    downloadFromLibrary: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description The device folder's name. */
+                device: components["parameters"]["Device"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file's bytes, or a zip archive of the folder */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                    "application/zip": string;
+                };
+            };
+            /** @description Part of the file */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     listSnapshots: {

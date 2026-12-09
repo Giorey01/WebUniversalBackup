@@ -114,6 +114,8 @@ func serve() error {
 		filepath.Join(cfg.DataDir, "repos"))
 	accounts.OnUserDeleted(repos)
 	snapshots := service.NewSnapshots(repos)
+	library := service.NewLibrary(st, cfg.LibraryDir, log)
+	accounts.OnUserDeleted(library)
 
 	jm := jobs.NewManager(st, log, cfg.Workers)
 	uploads := service.NewUploads(st, jm, service.UploadsConfig{
@@ -123,8 +125,9 @@ func serve() error {
 		MinFreeSpace: cfg.MinFreeSpace,
 		TTL:          cfg.UploadTTL,
 	}, log)
-	for _, dir := range []string{"repos", "staging", "cache"} {
-		if err := os.MkdirAll(filepath.Join(cfg.DataDir, dir), 0o700); err != nil {
+	for _, dir := range []string{filepath.Join(cfg.DataDir, "repos"), filepath.Join(cfg.DataDir, "staging"),
+		filepath.Join(cfg.DataDir, "cache"), cfg.LibraryDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
 	}
@@ -132,14 +135,15 @@ func serve() error {
 	// Job kinds.
 	jm.Register("diagnostics", jobs.Diagnostics{ResticBin: cfg.ResticBin, DataDir: cfg.DataDir})
 	jm.Register("repo_maintenance", service.MaintenanceJob{Repos: repos})
-	jm.RegisterInternal(service.UploadBackupKind, service.UploadBackupJob{Uploads: uploads, Repos: repos})
+	jm.Register("library_verify", service.LibraryVerifyJob{Library: library})
+	jm.RegisterInternal(service.UploadBackupKind, service.UploadBackupJob{Uploads: uploads, Repos: repos, Library: library})
 	waitWorkers, err := jm.Start(ctx)
 	if err != nil {
 		return err
 	}
 
 	srv := httpapi.New(cfg, httpapi.Services{
-		Accounts: accounts, Jobs: jm, Uploads: uploads, Snapshots: snapshots, Health: st,
+		Accounts: accounts, Jobs: jm, Uploads: uploads, Snapshots: snapshots, Library: library, Health: st,
 		Web: web.Files(),
 	}, log, version)
 	go every(ctx, 10*time.Minute, func() {

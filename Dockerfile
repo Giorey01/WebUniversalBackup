@@ -39,6 +39,7 @@ FROM ${REGISTRY}restic/restic:${RESTIC_VERSION}
 RUN addgroup -S -g 10001 wub && adduser -S -u 10001 -G wub -h /data wub \
     && mkdir -p /data && chown wub:wub /data && chmod 700 /data
 COPY --from=build /out/wub-server /usr/local/bin/wub-server
+RUN mkdir -p /library && chown wub:wub /library
 USER wub
 ENV WUB_DATA_DIR=/data WUB_LISTEN=:8080
 VOLUME /data

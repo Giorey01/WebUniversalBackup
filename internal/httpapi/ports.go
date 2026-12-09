@@ -18,6 +18,8 @@ type AccountService interface {
 	Login(ctx context.Context, in service.LoginInput) (service.LoginResult, error)
 	Authenticate(ctx context.Context, secret string) (domain.Principal, error)
 	Logout(ctx context.Context, p domain.Principal) error
+	NeedsSetup(ctx context.Context) (bool, error)
+	Setup(ctx context.Context, email, password string) (service.LoginResult, error)
 	ChangePassword(ctx context.Context, p domain.Principal, current, next, clientIP string) error
 	ListSessions(ctx context.Context, p domain.Principal) ([]domain.Credential, error)
 	EndSession(ctx context.Context, p domain.Principal, id string) error
@@ -45,13 +47,21 @@ type JobService interface {
 }
 
 type UploadService interface {
-	Create(ctx context.Context, p domain.Principal, deviceName string) (domain.Upload, error)
+	Create(ctx context.Context, p domain.Principal, deviceName, mode string) (domain.Upload, error)
 	List(ctx context.Context, p domain.Principal) ([]domain.Upload, error)
 	Get(ctx context.Context, p domain.Principal, id string) (domain.Upload, []domain.UploadFile, error)
 	AddFile(ctx context.Context, p domain.Principal, uploadID string, in service.AddFileInput) (domain.UploadFile, error)
 	WriteChunk(ctx context.Context, p domain.Principal, uploadID, fileID string, offset int64, body io.Reader) (domain.UploadFile, error)
-	Commit(ctx context.Context, p domain.Principal, uploadID string) (domain.Job, error)
+	Commit(ctx context.Context, p domain.Principal, uploadID string, dryRun bool) (domain.Job, error)
 	Abort(ctx context.Context, p domain.Principal, uploadID string) error
+}
+
+// LibraryService is plain storage: files kept as they are, per device.
+type LibraryService interface {
+	Devices(ctx context.Context, p domain.Principal) ([]domain.LibraryDevice, error)
+	Plan(ctx context.Context, p domain.Principal, device string, files []service.PlanFile) ([]service.PlanItem, service.PlanSummary, error)
+	Browse(ctx context.Context, p domain.Principal, device, path string) (domain.Entry, []domain.Entry, error)
+	Download(ctx context.Context, p domain.Principal, device, path string) (service.LibraryDownload, error)
 }
 
 type SnapshotService interface {
@@ -72,6 +82,7 @@ type Services struct {
 	Jobs      JobService
 	Uploads   UploadService
 	Snapshots SnapshotService
+	Library   LibraryService
 	Health    HealthChecker
 	// Web holds the built web app; nil serves the API only.
 	Web fs.FS

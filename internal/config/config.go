@@ -27,6 +27,9 @@ type Config struct {
 	// MasterKeyFile holds the key that seals repository passwords. Back it up
 	// apart from the data: without it the backups cannot be decrypted.
 	MasterKeyFile string
+	// LibraryDir holds plain storage: files kept as they are, one folder per
+	// user and device. It can be on another disk than DataDir.
+	LibraryDir string
 	// MaxFileSize is the largest single file accepted by browser uploads (0: no limit).
 	MaxFileSize int64
 	// StagingQuota bounds the bytes one user may have waiting in uploads (0: no limit).
@@ -68,6 +71,7 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("WUB_LOG_LEVEL must be debug, info, warn or error")
 	}
 	c.MasterKeyFile = env("WUB_MASTER_KEY_FILE", filepath.Join(c.DataDir, "master.key"))
+	c.LibraryDir = env("WUB_LIBRARY_DIR", filepath.Join(c.DataDir, "library"))
 	for _, v := range []struct {
 		name, def string
 		dst       *int64

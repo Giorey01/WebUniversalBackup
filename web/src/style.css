@@ -70,3 +70,9 @@ progress { width: 100%; height: 0.6rem; }
 ul.plain { list-style: none; padding: 0; margin: 0; }
 ul.plain li { padding: 0.4rem 0; border-bottom: 1px solid var(--line); }
 .center { max-width: 380px; margin: 10vh auto 0; }
+
+fieldset.modes { border: 0; padding: 0; margin: 0.75rem 0 0; display: grid; gap: 0.5rem; }
+fieldset.modes label { display: flex; gap: 0.6rem; align-items: flex-start; font-weight: normal; margin: 0;
+  padding: 0.6rem; border: 1px solid var(--border, #ccc); border-radius: 8px; cursor: pointer; }
+fieldset.modes input { width: auto; margin-top: 0.2rem; }
+h2 { margin-top: 1.5rem; }

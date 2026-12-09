@@ -6,7 +6,9 @@ import { bytes, dateTime } from "../lib/format";
 
 const route = useRoute();
 const router = useRouter();
-const id = computed(() => route.params.id as string);
+// The same view browses an encrypted snapshot (/backup/:id) or a plain device folder (/copie/:device).
+const id = computed(() => route.params.id as string | undefined);
+const device = computed(() => route.params.device as string | undefined);
 const path = computed(() => (route.query.path as string) || "/");
 const entries = ref<Entry[]>([]);
 const error = ref("");
@@ -14,20 +16,27 @@ const loading = ref(false);
 
 const crumbs = computed(() => {
   const parts = path.value.split("/").filter(Boolean);
-  return [{ name: "Backup", path: "/" }, ...parts.map((p, i) => ({ name: p, path: "/" + parts.slice(0, i + 1).join("/") }))];
+  return [{ name: device.value ?? "Backup", path: "/" }, ...parts.map((p, i) => ({ name: p, path: "/" + parts.slice(0, i + 1).join("/") }))];
 });
 
 function downloadURL(p: string) {
-  return `/v1/snapshots/${id.value}/download?path=${encodeURIComponent(p)}`;
+  const base = device.value
+    ? `/v1/library/${encodeURIComponent(device.value)}`
+    : `/v1/snapshots/${encodeURIComponent(id.value!)}`;
+  return `${base}/download?path=${encodeURIComponent(p)}`;
 }
 
 async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const res = await unwrap(
-      api.GET("/v1/snapshots/{id}/tree", { params: { path: { id: id.value }, query: { path: path.value } } }),
-    );
+    const res = device.value
+      ? await unwrap(
+          api.GET("/v1/library/{device}/tree", { params: { path: { device: device.value }, query: { path: path.value } } }),
+        )
+      : await unwrap(
+          api.GET("/v1/snapshots/{id}/tree", { params: { path: { id: id.value! }, query: { path: path.value } } }),
+        );
     entries.value = res.entries;
   } catch (e) {
     error.value = errorText(e);
@@ -40,11 +49,11 @@ function open(e: Entry) {
   if (e.type === "dir") router.push({ query: { path: e.path } });
 }
 
-watch([id, path], load, { immediate: true });
+watch([id, device, path], load, { immediate: true });
 </script>
 
 <template>
-  <h1>Sfoglia il backup</h1>
+  <h1>{{ device ? "Copia semplice" : "Sfoglia il backup" }}</h1>
   <p class="muted">
     <template v-for="(c, i) in crumbs" :key="c.path">
       <span v-if="i"> / </span>

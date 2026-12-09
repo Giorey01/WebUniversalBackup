@@ -27,6 +27,7 @@ type Upload struct {
 	UserID     string
 	Status     string
 	DeviceName string
+	Mode       string // StorageEncrypted or StoragePlain
 	JobID      string
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
@@ -70,3 +71,53 @@ type Entry struct {
 	Size    int64
 	ModTime time.Time
 }
+
+// Storage modes, chosen by the user for each upload.
+const (
+	// StorageEncrypted keeps versioned, deduplicated, encrypted snapshots (restic).
+	StorageEncrypted = "encrypted"
+	// StoragePlain keeps the files as they are, in a folder per device, so they can
+	// be opened at once. Nothing is ever deleted: a changed file's old copy is kept
+	// as a version, and a checksum manifest lists every file.
+	StoragePlain = "plain"
+)
+
+// LibraryFile is a file kept in plain storage.
+type LibraryFile struct {
+	UserID    string
+	Device    string
+	Path      string
+	Size      int64
+	ModTime   time.Time
+	SHA256    string // hex
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	Versions  int // older copies kept under .wub/versions
+}
+
+// LibraryVersion is an older copy of a library file, kept when it changed.
+type LibraryVersion struct {
+	UserID     string
+	Device     string
+	Path       string
+	StoredPath string // relative to the device folder
+	Size       int64
+	ModTime    time.Time
+	SHA256     string
+	ArchivedAt time.Time
+}
+
+// LibraryDevice summarizes one device folder of plain storage.
+type LibraryDevice struct {
+	Name      string
+	Files     int64
+	Bytes     int64
+	UpdatedAt time.Time
+}
+
+// Plan actions: what a backup would do with a file.
+const (
+	ActionNew       = "new"       // not in the library yet
+	ActionChanged   = "changed"   // in the library with other content: the old copy becomes a version
+	ActionUnchanged = "unchanged" // already there: nothing to send
+)

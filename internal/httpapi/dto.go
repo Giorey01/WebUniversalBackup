@@ -73,6 +73,7 @@ type uploadJSON struct {
 	ID         string           `json:"id"`
 	Status     string           `json:"status"`
 	DeviceName string           `json:"device_name"`
+	Mode       string           `json:"mode"`
 	JobID      string           `json:"job_id,omitempty"`
 	CreatedAt  string           `json:"created_at"`
 	ExpiresAt  string           `json:"expires_at"`
@@ -80,7 +81,7 @@ type uploadJSON struct {
 }
 
 func toUploadJSON(u domain.Upload) uploadJSON {
-	return uploadJSON{ID: u.ID, Status: u.Status, DeviceName: u.DeviceName, JobID: u.JobID,
+	return uploadJSON{ID: u.ID, Status: u.Status, DeviceName: u.DeviceName, Mode: u.Mode, JobID: u.JobID,
 		CreatedAt: u.CreatedAt.Format(time.RFC3339Nano), ExpiresAt: u.ExpiresAt.Format(time.RFC3339Nano)}
 }
 
@@ -125,4 +126,15 @@ type entryJSON struct {
 
 func toEntryJSON(e domain.Entry) entryJSON {
 	return entryJSON{Name: e.Name, Type: e.Type, Path: e.Path, Size: e.Size, ModTime: e.ModTime.UTC().Format(time.RFC3339Nano)}
+}
+
+type libraryDeviceJSON struct {
+	Name      string `json:"name"`
+	Files     int64  `json:"files"`
+	Bytes     int64  `json:"bytes"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+func toLibraryDeviceJSON(d domain.LibraryDevice) libraryDeviceJSON {
+	return libraryDeviceJSON{Name: d.Name, Files: d.Files, Bytes: d.Bytes, UpdatedAt: d.UpdatedAt.UTC().Format(time.RFC3339Nano)}
 }

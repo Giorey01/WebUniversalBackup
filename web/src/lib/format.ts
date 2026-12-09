@@ -30,4 +30,5 @@ export const kindLabel: Record<string, string> = {
   upload_backup: "Backup dal browser",
   repo_maintenance: "Manutenzione",
   diagnostics: "Diagnostica",
+  library_verify: "Verifica delle copie",
 };

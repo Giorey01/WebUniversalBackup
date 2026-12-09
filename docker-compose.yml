@@ -15,8 +15,12 @@ services:
       WUB_REQUIRE_MFA: ${WUB_REQUIRE_MFA:-false}
       WUB_MAX_FILE_SIZE: ${WUB_MAX_FILE_SIZE:-50GiB}
       WUB_STAGING_QUOTA: ${WUB_STAGING_QUOTA:-100GiB}
+      WUB_LIBRARY_DIR: /library
     volumes:
       - wub-data:/data
+      # Plain copies ("copia semplice"). A host folder works too, e.g. /srv/disk/phones,
+      # owned by uid 10001.
+      - ${WUB_LIBRARY_HOST_DIR:-wub-library}:/library
     # Not published: only Caddy reaches it, over the internal network.
     expose:
       - "8080"
@@ -45,5 +49,6 @@ services:
 
 volumes:
   wub-data:
+  wub-library:
   caddy-data:
   caddy-config:

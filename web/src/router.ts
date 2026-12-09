@@ -9,6 +9,7 @@ export const router = createRouter({
     { path: "/carica", component: () => import("./views/UploadView.vue") },
     { path: "/backup", component: () => import("./views/SnapshotsView.vue") },
     { path: "/backup/:id", component: () => import("./views/BrowseView.vue") },
+    { path: "/copie/:device", component: () => import("./views/BrowseView.vue") },
     { path: "/lavori", component: () => import("./views/JobsView.vue") },
     { path: "/account", component: () => import("./views/AccountView.vue") },
     { path: "/utenti", component: () => import("./views/UsersView.vue"), meta: { admin: true } },
