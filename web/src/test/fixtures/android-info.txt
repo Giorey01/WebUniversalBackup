@@ -1,0 +1,23 @@
+@serial
+37211FDH2000AB
+@model
+Pixel 8
+@market
+
+@vendormarket
+
+@release
+15
+@name
+Pixel di Giulia
+@battery
+Current Battery Service state:
+  AC powered: false
+  USB powered: true
+  Wireless powered: false
+  status: 2
+  level: 81
+  scale: 100
+@df
+Filesystem       1K-blocks     Used Available Use% Mounted on
+/dev/block/dm-48 115412312 64125432  51286880  56% /data

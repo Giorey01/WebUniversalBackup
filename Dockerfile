@@ -32,13 +32,23 @@ COPY --from=web /src/web/dist ./web/dist
 ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/wub-server ./cmd/wub-server
+# The desktop agent, offered for download by the server (GET /v1/agent/downloads).
+RUN --mount=type=cache,target=/go/pkg/mod \
+    for t in windows/amd64 darwin/arm64 darwin/amd64 linux/amd64; do \
+      os=${t%/*}; arch=${t#*/}; ext=; [ "$os" = windows ] && ext=.exe; \
+      CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+        -o /out/agent/wub-agent-$os-$arch$ext ./cmd/wub-agent || exit 1; \
+    done
 
 # The official restic image is Alpine with ca-certificates; we pin the restic
 # version we test restores with and add our server next to it.
 FROM ${REGISTRY}restic/restic:${RESTIC_VERSION}
+# adb finds paired Android phones on the home Wi-Fi (WUB_ANDROID_WIFI).
+RUN apk add --no-cache android-tools
 RUN addgroup -S -g 10001 wub && adduser -S -u 10001 -G wub -h /data wub \
     && mkdir -p /data && chown wub:wub /data && chmod 700 /data
 COPY --from=build /out/wub-server /usr/local/bin/wub-server
+COPY --from=build /out/agent/ /usr/local/share/wub-agent/
 RUN mkdir -p /library && chown wub:wub /library
 USER wub
 ENV WUB_DATA_DIR=/data WUB_LISTEN=:8080

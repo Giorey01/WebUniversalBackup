@@ -8,6 +8,9 @@ import { savedTheme, themes } from "../lib/theme";
 import ActiveJobCard from "../components/ActiveJobCard.vue";
 import DeviceCard from "../components/DeviceCard.vue";
 import DeviceDialog from "../components/DeviceDialog.vue";
+import ConnectPhoneDialog from "../components/ConnectPhoneDialog.vue";
+import LivePhones from "../components/LivePhones.vue";
+import { live, liveByDevice } from "../lib/live";
 import StorageBreakdown from "../components/StorageBreakdown.vue";
 import Icon from "../components/Icon.vue";
 
@@ -15,6 +18,11 @@ const { jobs, active, speed, cancel, error } = useJobs({ limit: 10 });
 const last = computed(() => jobs.value.find((j) => !activeStatuses.includes(j.status)) ?? null);
 const themeLabel = themes.find((t) => t.id === savedTheme())?.label ?? "Tema";
 const dialog = useTemplateRef<InstanceType<typeof DeviceDialog>>("dialog");
+const connect = useTemplateRef<InstanceType<typeof ConnectPhoneDialog>>("connect");
+const connected = computed(() => {
+  void live.devices;
+  return liveByDevice();
+});
 
 // Load again on every visit: after turning on two-factor authentication the
 // overview that failed with mfa_enrollment_required now loads.
@@ -47,6 +55,8 @@ const deviceCount = computed(() => {
     <p v-if="error" class="error">{{ error }}</p>
     <ActiveJobCard :job="active" :last="last" :speed="speed" @cancel="cancel" />
 
+    <LivePhones @connect="connect?.open()" />
+
     <div class="dash-grid">
       <section>
         <div class="section-title">
@@ -62,14 +72,17 @@ const deviceCount = computed(() => {
             <p class="error">Impossibile caricare i dispositivi: {{ errorText(loadError) }}</p>
           </div>
           <div v-else-if="!overview.devices" class="panel body-sm">Caricamento dei dispositivi…</div>
-          <DeviceCard v-for="d in overview.devices ?? []" :key="d.id" :device="d" @edit="dialog?.open($event)" />
+          <DeviceCard v-for="d in overview.devices ?? []" :key="d.id" :device="d" :live="connected.get(d.id)" @edit="dialog?.open($event)" />
           <div class="add-card">
             <span class="tile sm"><Icon name="plus" :size="20" /></span>
             <div class="title-md">Aggiungi un telefono</div>
             <p class="body-sm">
-              Apri questa pagina dal browser del telefono e carica foto e cartelle. Il riconoscimento automatico via Wi-Fi e via cavo arriva nella prossima versione.
+              Android: abbinalo al Wi-Fi di casa o collegalo con il cavo, e compare qui da solo. Oppure apri questa pagina dal browser del telefono e carica foto e cartelle.
             </p>
-            <RouterLink to="/carica" class="button ghost small">Carica dal telefono</RouterLink>
+            <div class="row">
+              <button class="button small" @click="connect?.open()">Collega un telefono</button>
+              <RouterLink to="/carica" class="button ghost small">Carica dal telefono</RouterLink>
+            </div>
           </div>
         </div>
       </section>
@@ -104,6 +117,7 @@ const deviceCount = computed(() => {
     </div>
   </div>
   <DeviceDialog ref="dialog" />
+  <ConnectPhoneDialog ref="connect" />
 </template>
 
 <style scoped>

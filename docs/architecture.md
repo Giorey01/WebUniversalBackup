@@ -29,6 +29,13 @@ flowchart TD
     domain[internal/domain<br/>entities, errors]
 ```
 
+- Phone detection: detectors report what they see to `service.Presence`
+  (`POST /v1/live/sightings`, or directly for the server's own detector);
+  reports expire after 15 s and phones are tied to devices by serial.
+  `internal/android` holds the server-side detector (mDNS `_adb-tls-connect`,
+  adb CLI) and Wi-Fi pairing (`_adb-tls-pairing`); `cmd/wub-agent` with
+  `internal/agent` is the desktop detector; the web app reports WebUSB phones
+  (`web/src/lib/webusb.ts`).
 - Services declare the interfaces they need (`UserRepository`, `UploadStore`,
   `LibraryStore`, `Archive`...); `store.Store` and `restic.Repo` satisfy them.
 - Controllers depend on small per-consumer interfaces in `httpapi/ports.go`

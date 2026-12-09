@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { Device } from "../api/client";
+import type { Device, LiveDevice } from "../api/client";
 import { bytes, platformLabel, relativeDay } from "../lib/format";
 import { deviceBytes } from "../lib/overview";
 import Icon from "./Icon.vue";
 
-const { device } = defineProps<{ device: Device }>();
+const { device, live = undefined } = defineProps<{ device: Device; live?: LiveDevice }>();
 defineEmits<{ edit: [device: Device] }>();
 
 const icon = computed(() =>
@@ -23,7 +23,8 @@ const enc = encodeURIComponent;
         <div class="title-md card-name">{{ device.name }}</div>
         <div class="body-sm">{{ sub || "Modello non indicato" }}</div>
       </div>
-      <span v-if="platformLabel[device.platform]" class="badge">{{ platformLabel[device.platform] }}</span>
+      <span v-if="live" class="badge live" :title="live.connection === 'usb' ? 'Collegato con il cavo' : 'Sul Wi-Fi di casa'"><span class="dot" />Connesso</span>
+      <span v-else-if="platformLabel[device.platform]" class="badge">{{ platformLabel[device.platform] }}</span>
       <button class="icon-btn" :aria-label="`Modifica ${device.name}`" title="Modifica modello e sistema" @click="$emit('edit', device)">
         <Icon name="edit" :size="16" />
       </button>

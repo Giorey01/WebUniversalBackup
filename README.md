@@ -87,6 +87,27 @@ Lo scegli a ogni caricamento.
   Authenticator, più 10 codici di recupero), sessioni aperte, token API.
 - **Utenti** (admin): crea, disattiva, reimposta password o 2FA, elimina.
 
+### Rilevamento dei telefoni Android
+
+Come iTunes: appena colleghi il telefono, la panoramica lo mostra in **Connessi ora**
+con modello, versione di Android, batteria e memoria, e il pulsante *Avvia backup*.
+Il primo telefono visto diventa un dispositivo; se hai già dispositivi senza telefono
+associato, scegli tu a quale collegarlo. Tre modi, da *Collega un telefono*:
+
+- **Wi-Fi di casa**: una volta sola, sul telefono *Opzioni sviluppatore › Debug
+  wireless › Associa dispositivo con codice QR* e inquadra il QR (o usa il codice a
+  sei cifre). Poi il server lo vede da solo ogni volta che il telefono è sul Wi-Fi
+  con il debug wireless attivo. Il server deve stare sulla rete di casa: in Docker
+  serve `network_mode: host` (mDNS), con `WUB_LISTEN=127.0.0.1:8080` dietro il proxy.
+  La chiave adb del server sta in `$WUB_DATA_DIR/android`.
+- **Cavo a questo computer** (Chrome o Edge, pagina in HTTPS): *Debug USB* attivo,
+  *Scegli il telefono*, poi *Consenti* sul telefono. Le volte dopo basta collegarlo.
+- **Cavo a un PC con l'agente**: scarica `wub-agent` dalla stessa finestra, crea un
+  token API in *Account*, poi `wub-agent setup` e `wub-agent`. Serve adb
+  (Android platform-tools) sul PC.
+
+iPhone: in arrivo.
+
 ## Chi può leggere i backup
 
 Ogni utente ha un repository restic separato, cifrato con una password casuale.
@@ -161,6 +182,9 @@ perdere dati.
 | `WUB_TRUST_PROXY_HEADERS` | `false` | Usa `X-Forwarded-For` per l'IP del client (solo dietro un proxy fidato) |
 | `WUB_SESSION_TTL` | `720h` | Durata delle sessioni |
 | `WUB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `WUB_ANDROID_WIFI` | `on` | Cerca i telefoni Android abbinati sul Wi-Fi di casa (serve `adb` e la rete dell'host) |
+| `WUB_ADB_BIN` | `adb` | Eseguibile adb (nell'immagine Docker c'è già) |
+| `WUB_AGENT_DIR` | `/usr/local/share/wub-agent` | Cartella con l'agente desktop offerto per il download |
 
 ## Sicurezza
 

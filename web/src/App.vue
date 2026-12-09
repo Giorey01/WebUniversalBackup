@@ -3,6 +3,8 @@ import { computed, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import { session, signOut } from "./lib/session";
 import { overview, refreshOverview } from "./lib/overview";
+import { startLive, stopLive } from "./lib/live";
+import { startUsb, stopUsb } from "./lib/usbPhones";
 import { bytes } from "./lib/format";
 import Icon from "./components/Icon.vue";
 
@@ -36,7 +38,14 @@ const disk = computed(() => {
 watch(
   () => session.user?.id,
   (id) => {
-    if (id) refreshOverview().catch(() => {});
+    if (id) {
+      refreshOverview().catch(() => {});
+      startLive();
+      void startUsb(); // only phones this site was allowed before: never prompts
+    } else {
+      stopLive();
+      void stopUsb();
+    }
   },
   { immediate: true },
 );

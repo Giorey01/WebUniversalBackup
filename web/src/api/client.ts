@@ -5,6 +5,9 @@ import type { components, paths } from "./schema";
 
 export type User = components["schemas"]["User"];
 export type Job = components["schemas"]["Job"];
+export type LiveDevice = components["schemas"]["LiveDevice"];
+export type Sighting = components["schemas"]["Sighting"];
+export type Pairing = components["schemas"]["Pairing"];
 export type Upload = components["schemas"]["Upload"];
 export type UploadFile = components["schemas"]["UploadFile"];
 export type Snapshot = components["schemas"]["Snapshot"];
