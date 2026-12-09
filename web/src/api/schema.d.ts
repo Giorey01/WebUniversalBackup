@@ -409,6 +409,159 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Phones detected right now, the detectors that reported, and Wi-Fi detection
+         * @description A phone appears once per detector that sees it (the server on the Wi-Fi,
+         *     the desktop agent of a PC, the web app through WebUSB). Reports older than
+         *     15 seconds are dropped. `device_id` is null until the phone is tied to a device:
+         *     a new phone gets its own device, unless you have devices not tied to any
+         *     phone, in which case pick one with `POST /v1/live/link`.
+         */
+        get: operations["getLive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/live/sightings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report every phone a detector sees now (desktop agent or web app)
+         * @description Send the complete list every few seconds; an empty list says nothing is
+         *     connected. It replaces the previous report of the same source and reporter.
+         */
+        post: operations["reportSightings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/live/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tie a detected phone to one of your devices, or to a new one */
+        post: operations["linkLiveDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/android/pairings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start pairing an Android phone with the server by QR code
+         * @description Show `qr` as a QR code; on the phone open Developer options > Wireless
+         *     debugging > Pair device with QR code. Poll the pairing until `paired`.
+         *     Afterwards the server sees the phone whenever it is on the same Wi-Fi with
+         *     wireless debugging on.
+         */
+        post: operations["startAndroidPairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/android/pairings/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pair an Android phone with the six-digit code it shows */
+        post: operations["pairAndroidWithCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/android/pairings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How a pairing is going */
+        get: operations["getAndroidPairing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent/downloads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Desktop agent builds this server offers */
+        get: operations["listAgentDownloads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agent/downloads/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download a desktop agent build */
+        get: operations["downloadAgent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/devices": {
         parameters: {
             query?: never;
@@ -886,6 +1039,45 @@ export interface components {
             /** @description New data stored after deduplication and compression. */
             data_added: number;
         };
+        Sighting: {
+            /** @description Android serial number or iPhone UDID. */
+            serial: string;
+            /** @enum {string} */
+            platform: "android" | "ios" | "ipados";
+            /** @description The name the owner gave the phone. */
+            name?: string;
+            model?: string;
+            os_version?: string;
+            /** @enum {string} */
+            connection: "wifi" | "usb";
+            /**
+             * @description unauthorized: the phone must allow this computer; locked: unlock the iPhone.
+             * @enum {string}
+             */
+            state: "ready" | "unauthorized" | "locked";
+            battery?: number;
+            charging?: boolean;
+            storage_total?: number;
+            storage_free?: number;
+        };
+        LiveDevice: components["schemas"]["Sighting"] & {
+            /** @enum {string} */
+            source: "server" | "agent" | "browser";
+            reporter: string;
+            device_id: string | null;
+            /** Format: date-time */
+            seen_at: string;
+        };
+        Pairing: {
+            id: string;
+            /** @description Text of the QR code while waiting for the phone. */
+            qr?: string;
+            /** @enum {string} */
+            status: "waiting" | "pairing" | "paired" | "failed";
+            error?: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
         CategoryStat: {
             /** @enum {string} */
             category: "media" | "chats" | "documents" | "other";
@@ -912,6 +1104,8 @@ export interface components {
             /** @description Size of the latest encrypted backup. */
             snapshot_bytes: number;
             categories: components["schemas"]["CategoryStat"][];
+            /** @description Hardware id of the phone, once a detector has seen it; empty before. */
+            serial: string;
         };
         LibraryFile: {
             path: string;
@@ -1874,6 +2068,247 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    getLive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Live phones */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        devices: components["schemas"]["LiveDevice"][];
+                        reporters: {
+                            /** @enum {string} */
+                            source: "server" | "agent" | "browser";
+                            name: string;
+                            /** Format: date-time */
+                            seen_at: string;
+                            phones: number;
+                        }[];
+                        wifi: {
+                            /** @description Whether the server finds paired Android phones on its Wi-Fi. */
+                            available: boolean;
+                            /** @description Why not */
+                            reason?: string;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    reportSightings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    source: "agent" | "browser";
+                    /** @description e.g. the PC name, or Chrome */
+                    reporter: string;
+                    sightings: components["schemas"]["Sighting"][];
+                };
+            };
+        };
+        responses: {
+            /** @description Recorded */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    linkLiveDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    serial: string;
+                    /** @description A device not tied to any phone yet; omit to create a new device. */
+                    device_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Linked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        device_id: string;
+                        name: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    startAndroidPairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Waiting for the phone */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pairing"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Error"];
+        };
+    };
+    pairAndroidWithCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The phone's private IP address. */
+                    host: string;
+                    port: number;
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The result (paired or failed) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pairing"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Error"];
+        };
+    };
+    getAndroidPairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pairing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pairing"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
+        };
+    };
+    listAgentDownloads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Builds */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        downloads: {
+                            file: string;
+                            /** @enum {string} */
+                            os: "windows" | "darwin" | "linux";
+                            arch: string;
+                            size: number;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    downloadAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The program */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
         };
     };
     listDevices: {

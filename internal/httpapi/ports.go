@@ -87,6 +87,25 @@ type LibraryService interface {
 	DownloadSelection(ctx context.Context, p domain.Principal, device string, paths []string) (service.LibraryDownload, error)
 }
 
+// pairingInfo is an Android Wi-Fi pairing attempt.
+type pairingInfo = service.PairingInfo
+
+// PresenceService tracks phones detected right now.
+type PresenceService interface {
+	Live(ctx context.Context, p domain.Principal) ([]domain.LiveDevice, error)
+	Reporters(p domain.Principal) []service.Reporter
+	Report(ctx context.Context, p domain.Principal, source, reporter string, sightings []domain.Sighting) error
+	Link(ctx context.Context, p domain.Principal, serial, deviceID string) (domain.Device, error)
+}
+
+// AndroidWiFiService pairs Android phones with the server.
+type AndroidWiFiService interface {
+	Unavailable() string
+	StartQR(ctx context.Context, p domain.Principal) (service.PairingInfo, error)
+	WithCode(ctx context.Context, p domain.Principal, host string, port int, code string) (service.PairingInfo, error)
+	Get(p domain.Principal, id string) (service.PairingInfo, error)
+}
+
 // DeviceService summarizes devices and storage.
 type DeviceService interface {
 	List(ctx context.Context, p domain.Principal) ([]service.DeviceSummary, error)
@@ -114,6 +133,9 @@ type Services struct {
 	Snapshots SnapshotService
 	Library   LibraryService
 	Devices   DeviceService
+	Presence  PresenceService
+	WiFi      AndroidWiFiService
+	Agents    []AgentBuild
 	Health    HealthChecker
 	// Web holds the built web app; nil serves the API only.
 	Web fs.FS

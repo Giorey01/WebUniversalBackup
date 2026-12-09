@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/giorey01/webuniversalbackup/internal/android"
 	"io"
 	"log/slog"
 	"net/http"
@@ -116,6 +117,8 @@ func serve() error {
 	snapshots := service.NewSnapshots(repos)
 	library := service.NewLibrary(st, cfg.LibraryDir, log)
 	devices := service.NewDevices(st, st, snapshots, repos, cfg.LibraryDir, log)
+	presence := service.NewPresence(st, 15*time.Second)
+	wifi := startAndroidWiFi(ctx, cfg, st, presence, log)
 	// Before any job runs: finish or undo plain imports a crash interrupted.
 	if err := library.Recover(ctx); err != nil {
 		return fmt.Errorf("recover library imports: %w", err)
@@ -148,8 +151,9 @@ func serve() error {
 	}
 
 	srv := httpapi.New(cfg, httpapi.Services{
-		Accounts: accounts, Jobs: jm, Uploads: uploads, Snapshots: snapshots, Library: library, Devices: devices, Health: st,
-		Web: web.Files(),
+		Accounts: accounts, Jobs: jm, Uploads: uploads, Snapshots: snapshots, Library: library, Devices: devices, Presence: presence, WiFi: wifi, Health: st,
+		Agents: httpapi.AgentDownloads(cfg.AgentDir),
+		Web:    web.Files(),
 	}, log, version)
 	go every(ctx, 10*time.Minute, func() {
 		if err := accounts.CleanUp(ctx); err != nil && ctx.Err() == nil {
@@ -265,4 +269,51 @@ func healthcheck() error {
 		return fmt.Errorf("health returned %s", resp.Status)
 	}
 	return nil
+}
+
+// startAndroidWiFi starts finding paired Android phones on the home Wi-Fi, when
+// this server can: adb installed and not turned off.
+func startAndroidWiFi(ctx context.Context, cfg config.Config, st *store.Store, presence *service.Presence, log *slog.Logger) *service.AndroidWiFi {
+	home := filepath.Join(cfg.DataDir, "android") // adb keeps its key here: phones trust this key
+	adb := &android.ADB{Bin: cfg.ADBBin, Env: []string{"ANDROID_USER_HOME=" + home, "HOME=" + cfg.DataDir}}
+	switch {
+	case !cfg.AndroidWiFi:
+		return service.NewAndroidWiFi(nil, "Wi-Fi detection is turned off on this server (WUB_ANDROID_WIFI=off).")
+	case !adb.Available():
+		return service.NewAndroidWiFi(nil, "This server has no adb: install the Android platform tools, or use the official image.")
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		log.Error("android key folder", "err", err)
+		return service.NewAndroidWiFi(nil, "The server cannot store its adb key.")
+	}
+	browser := android.NewBrowser(log)
+	go browser.Run(ctx)
+	detector := &android.Detector{ADB: adb, Browser: browser, Owners: st.PairedPhones, Report: presence.ReportFromServer, Log: log}
+	go detector.Run(ctx)
+	log.Info("android wi-fi detection on")
+	return service.NewAndroidWiFi(pairingEngine{&android.Pairings{ADB: adb, Browser: browser, Save: st.AddPairedPhone, Log: log}}, "")
+}
+
+// pairingEngine adapts android.Pairings to the service port.
+type pairingEngine struct{ p *android.Pairings }
+
+func toPairingInfo(p android.Pairing) service.PairingInfo {
+	info := service.PairingInfo{ID: p.ID, Status: p.Status, Error: p.Error, ExpiresAt: p.ExpiresAt}
+	if p.Service != "" && p.Status == android.PairWaiting {
+		info.QR = p.QR()
+	}
+	return info
+}
+
+func (e pairingEngine) StartQR(ctx context.Context, userID string) service.PairingInfo {
+	return toPairingInfo(e.p.StartQR(ctx, userID))
+}
+
+func (e pairingEngine) WithCode(ctx context.Context, userID, host string, port int, code string) service.PairingInfo {
+	return toPairingInfo(e.p.WithCode(ctx, userID, host, port, code))
+}
+
+func (e pairingEngine) Get(userID, id string) (service.PairingInfo, bool) {
+	p, err := e.p.Get(userID, id)
+	return toPairingInfo(p), err == nil
 }
