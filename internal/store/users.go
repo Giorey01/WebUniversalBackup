@@ -6,57 +6,87 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/giorey01/webuniversalbackup/internal/domain"
 )
 
-type User struct {
-	ID           string
-	Email        string
-	PasswordHash string
-	IsAdmin      bool
-	CreatedAt    time.Time
-}
-
-func (s *Store) CreateUser(ctx context.Context, email, passwordHash string, isAdmin bool) (User, error) {
-	u := User{ID: NewID(), Email: email, PasswordHash: passwordHash, IsAdmin: isAdmin, CreatedAt: time.Now().UTC()}
+func (s *Store) CreateUser(ctx context.Context, email, passwordHash string, isAdmin bool) (domain.User, error) {
+	u := domain.User{ID: NewID(), Email: email, PasswordHash: passwordHash, IsAdmin: isAdmin, CreatedAt: time.Now().UTC()}
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO users (id, email, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?)`,
 		u.ID, u.Email, u.PasswordHash, u.IsAdmin, formatTime(u.CreatedAt))
 	if isUniqueViolation(err) {
-		return User{}, ErrConflict
+		return domain.User{}, ErrConflict
 	}
 	return u, err
 }
 
-const userColumns = `id, email, password_hash, is_admin, created_at`
+const userColumns = `id, email, password_hash, is_admin, created_at, disabled_at,
+	EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = users.id AND t.enabled_at IS NOT NULL)`
 
-func scanUser(row interface{ Scan(...any) error }) (User, error) {
-	var u User
+func scanUser(row interface{ Scan(...any) error }) (domain.User, error) {
+	var u domain.User
 	var created string
-	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.IsAdmin, &created); err != nil {
+	var disabled sql.NullString
+	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.IsAdmin, &created, &disabled, &u.TOTPEnabled); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return User{}, ErrNotFound
+			return domain.User{}, ErrNotFound
 		}
-		return User{}, err
+		return domain.User{}, err
 	}
-	u.CreatedAt = parseTime(created)
+	u.CreatedAt, u.DisabledAt = parseTime(created), parseNullTime(disabled)
 	return u, nil
 }
 
-func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
+// SetPassword replaces a user's password hash.
+func (s *Store) SetPassword(ctx context.Context, userID, hash string) error {
+	return expectOne(s.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, userID))
+}
+
+func (s *Store) SetAdmin(ctx context.Context, userID string, admin bool) error {
+	return expectOne(s.db.ExecContext(ctx, `UPDATE users SET is_admin = ? WHERE id = ?`, admin, userID))
+}
+
+// SetDisabled disables or re-enables a user. Credentials of a disabled user are not
+// deleted, but Authenticate refuses them while the user stays disabled.
+func (s *Store) SetDisabled(ctx context.Context, userID string, disabled bool) error {
+	if disabled {
+		return expectOne(s.db.ExecContext(ctx,
+			`UPDATE users SET disabled_at = COALESCE(disabled_at, ?) WHERE id = ?`, now(), userID))
+	}
+	return expectOne(s.db.ExecContext(ctx, `UPDATE users SET disabled_at = NULL WHERE id = ?`, userID))
+}
+
+// DeleteUser removes a user; credentials and jobs go with it (ON DELETE CASCADE).
+func (s *Store) DeleteUser(ctx context.Context, userID string) error {
+	return expectOne(s.db.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID))
+}
+
+func expectOne(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) UserByEmail(ctx context.Context, email string) (domain.User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE email = ?`, email))
 }
 
-func (s *Store) UserByID(ctx context.Context, id string) (User, error) {
+func (s *Store) UserByID(ctx context.Context, id string) (domain.User, error) {
 	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, id))
 }
 
-func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
+func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+userColumns+` FROM users ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []User
+	var out []domain.User
 	for rows.Next() {
 		u, err := scanUser(rows)
 		if err != nil {
@@ -73,29 +103,13 @@ func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// Credential is a session or an API token. The secret itself is never stored.
-type Credential struct {
-	ID         string
-	UserID     string
-	Kind       string
-	Name       string
-	CreatedAt  time.Time
-	ExpiresAt  *time.Time
-	LastUsedAt *time.Time
-}
-
-const (
-	KindSession  = "session"
-	KindAPIToken = "api_token"
-)
-
 func hashSecret(secret string) []byte {
 	h := sha256.Sum256([]byte(secret))
 	return h[:]
 }
 
-func (s *Store) CreateCredential(ctx context.Context, userID, kind, name, secret string, expiresAt *time.Time) (Credential, error) {
-	c := Credential{ID: NewID(), UserID: userID, Kind: kind, Name: name, CreatedAt: time.Now().UTC(), ExpiresAt: expiresAt}
+func (s *Store) CreateCredential(ctx context.Context, userID, kind, name, secret string, expiresAt *time.Time) (domain.Credential, error) {
+	c := domain.Credential{ID: NewID(), UserID: userID, Kind: kind, Name: name, CreatedAt: time.Now().UTC(), ExpiresAt: expiresAt}
 	var exp any
 	if expiresAt != nil {
 		exp = formatTime(*expiresAt)
@@ -107,28 +121,29 @@ func (s *Store) CreateCredential(ctx context.Context, userID, kind, name, secret
 }
 
 // Authenticate resolves a bearer secret to its credential and user. Expired credentials are not found.
-func (s *Store) Authenticate(ctx context.Context, secret string) (Credential, User, error) {
+func (s *Store) Authenticate(ctx context.Context, secret string) (domain.Credential, domain.User, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT c.id, c.user_id, c.kind, c.name, c.created_at, c.expires_at, c.last_used_at,
-		       u.id, u.email, u.password_hash, u.is_admin, u.created_at
+		       u.id, u.email, u.password_hash, u.is_admin, u.created_at,
+		       EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled_at IS NOT NULL)
 		FROM credentials c JOIN users u ON u.id = c.user_id
-		WHERE c.secret_hash = ?`, hashSecret(secret))
-	var c Credential
-	var u User
+		WHERE c.secret_hash = ? AND u.disabled_at IS NULL`, hashSecret(secret))
+	var c domain.Credential
+	var u domain.User
 	var cCreated, uCreated string
 	var cExp, cUsed sql.NullString
 	err := row.Scan(&c.ID, &c.UserID, &c.Kind, &c.Name, &cCreated, &cExp, &cUsed,
-		&u.ID, &u.Email, &u.PasswordHash, &u.IsAdmin, &uCreated)
+		&u.ID, &u.Email, &u.PasswordHash, &u.IsAdmin, &uCreated, &u.TOTPEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Credential{}, User{}, ErrNotFound
+		return domain.Credential{}, domain.User{}, ErrNotFound
 	}
 	if err != nil {
-		return Credential{}, User{}, err
+		return domain.Credential{}, domain.User{}, err
 	}
 	c.CreatedAt, u.CreatedAt = parseTime(cCreated), parseTime(uCreated)
 	c.ExpiresAt, c.LastUsedAt = parseNullTime(cExp), parseNullTime(cUsed)
-	if c.ExpiresAt != nil && time.Now().After(*c.ExpiresAt) {
-		return Credential{}, User{}, ErrNotFound
+	if c.Expired(time.Now()) {
+		return domain.Credential{}, domain.User{}, ErrNotFound
 	}
 	// Record use at most once a minute to keep writes rare.
 	if c.LastUsedAt == nil || time.Since(*c.LastUsedAt) > time.Minute {
@@ -137,7 +152,7 @@ func (s *Store) Authenticate(ctx context.Context, secret string) (Credential, Us
 	return c, u, nil
 }
 
-func (s *Store) ListCredentials(ctx context.Context, userID, kind string) ([]Credential, error) {
+func (s *Store) ListCredentials(ctx context.Context, userID, kind string) ([]domain.Credential, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, user_id, kind, name, created_at, expires_at, last_used_at
 		FROM credentials WHERE user_id = ? AND kind = ? ORDER BY created_at`, userID, kind)
@@ -145,9 +160,9 @@ func (s *Store) ListCredentials(ctx context.Context, userID, kind string) ([]Cre
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Credential
+	var out []domain.Credential
 	for rows.Next() {
-		var c Credential
+		var c domain.Credential
 		var created string
 		var exp, used sql.NullString
 		if err := rows.Scan(&c.ID, &c.UserID, &c.Kind, &c.Name, &created, &exp, &used); err != nil {
@@ -159,16 +174,18 @@ func (s *Store) ListCredentials(ctx context.Context, userID, kind string) ([]Cre
 	return out, rows.Err()
 }
 
-// DeleteCredential removes a credential owned by userID.
-func (s *Store) DeleteCredential(ctx context.Context, userID, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM credentials WHERE id = ? AND user_id = ?`, id, userID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+// DeleteCredential removes a credential of the given kind owned by userID.
+func (s *Store) DeleteCredential(ctx context.Context, userID, kind, id string) error {
+	return expectOne(s.db.ExecContext(ctx,
+		`DELETE FROM credentials WHERE id = ? AND user_id = ? AND kind = ?`, id, userID, kind))
+}
+
+// DeleteSessions ends a user's browser sessions, except keepID (which may be empty).
+// API tokens are not touched.
+func (s *Store) DeleteSessions(ctx context.Context, userID, keepID string) error {
+	_, err := s.db.ExecContext(ctx,
+		`DELETE FROM credentials WHERE user_id = ? AND kind = ? AND id != ?`, userID, domain.CredentialSession, keepID)
+	return err
 }
 
 func (s *Store) DeleteExpiredCredentials(ctx context.Context) error {

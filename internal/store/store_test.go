@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"github.com/giorey01/webuniversalbackup/internal/domain"
 	"path/filepath"
 	"testing"
 )
@@ -33,10 +34,10 @@ func TestInterruptedJobsAfterRestart(t *testing.T) {
 	if n, err := st.MarkInterrupted(ctx); err != nil || n != 1 {
 		t.Fatalf("mark interrupted: %d %v", n, err)
 	}
-	if j, _ := st.GetJob(ctx, running.ID); j.Status != StatusInterrupted || j.Error == "" || j.FinishedAt == nil {
+	if j, _ := st.GetJob(ctx, running.ID); j.Status != domain.JobInterrupted || j.Error == "" || j.FinishedAt == nil {
 		t.Fatalf("running job after restart: %+v", j)
 	}
-	if j, _ := st.GetJob(ctx, queued.ID); j.Status != StatusQueued {
+	if j, _ := st.GetJob(ctx, queued.ID); j.Status != domain.JobQueued {
 		t.Fatalf("queued job after restart: %s", j.Status)
 	}
 }
@@ -53,13 +54,13 @@ func TestFinishedJobsStayFinished(t *testing.T) {
 	if _, err := st.ClaimNextJob(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.FinishJob(ctx, j.ID, StatusSucceeded, []byte(`{}`), ""); err != nil {
+	if err := st.FinishJob(ctx, j.ID, domain.JobSucceeded, []byte(`{}`), ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.FinishJob(ctx, j.ID, StatusFailed, nil, "late"); err != nil {
+	if err := st.FinishJob(ctx, j.ID, domain.JobFailed, nil, "late"); err != nil {
 		t.Fatal(err)
 	}
-	if s, _ := st.RequestCancel(ctx, u.ID, j.ID); s != StatusSucceeded {
+	if s, _ := st.RequestCancel(ctx, u.ID, j.ID); s != domain.JobSucceeded {
 		t.Fatalf("cancel changed a finished job to %s", s)
 	}
 	if _, err := st.ClaimNextJob(ctx); err != ErrNotFound {

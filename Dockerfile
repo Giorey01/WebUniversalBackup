@@ -3,7 +3,21 @@
 # e.g. --build-arg REGISTRY=mirror.gcr.io/
 ARG REGISTRY=
 ARG GO_VERSION=1.26
+ARG NODE_VERSION=22
 ARG RESTIC_VERSION=0.20.0
+
+# The web app: typed against api/openapi.yaml, then built to static files.
+FROM ${REGISTRY}library/node:${NODE_VERSION}-alpine AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=secret,id=extra_ca,required=false \
+    if [ -f /run/secrets/extra_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/extra_ca; fi; \
+    npm ci --no-audit --no-fund
+COPY api/openapi.yaml /src/api/openapi.yaml
+COPY web/ ./
+# Fails if src/api/schema.d.ts is out of date with the contract.
+RUN npm run check:api && npm run build
 
 FROM ${REGISTRY}library/golang:${GO_VERSION}-alpine AS build
 WORKDIR /src
@@ -14,6 +28,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     if [ -f /run/secrets/extra_ca ]; then export SSL_CERT_FILE=/run/secrets/extra_ca; fi; \
     go mod download
 COPY . .
+COPY --from=web /src/web/dist ./web/dist
 ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/wub-server ./cmd/wub-server

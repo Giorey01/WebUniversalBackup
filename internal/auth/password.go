@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -21,21 +20,6 @@ const (
 	argonKeyLen  = 32
 	saltLen      = 16
 )
-
-const (
-	MinPasswordLength = 12
-	MaxPasswordLength = 256
-)
-
-var ErrWeakPassword = fmt.Errorf("the password must be between %d and %d characters", MinPasswordLength, MaxPasswordLength)
-
-func ValidatePassword(pw string) error {
-	n := utf8.RuneCountInString(pw)
-	if n < MinPasswordLength || n > MaxPasswordLength {
-		return ErrWeakPassword
-	}
-	return nil
-}
 
 // HashPassword returns a PHC-formatted Argon2id hash.
 func HashPassword(pw string) (string, error) {

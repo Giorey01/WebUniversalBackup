@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  RESTIC_VERSION: "0.20.0"
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -16,8 +19,32 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # The integration tests run the real restic; without it they are skipped.
+      - name: Install restic
+        run: |
+          curl -fsSLo restic.bz2 "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2"
+          bunzip2 restic.bz2 && chmod +x restic && sudo mv restic /usr/local/bin/
+          restic version
+      - run: test -z "$(gofmt -l $(git ls-files '*.go'))"
       - run: go vet ./...
       - run: go test -race ./...
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Types match api/openapi.yaml
+        run: npm run check:api
+      - run: npm run build
 
   docker:
     runs-on: ubuntu-latest

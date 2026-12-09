@@ -4,3 +4,8 @@
 *.db
 *.db-shm
 *.db-wal
+
+# Web app
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep

@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/giorey01/webuniversalbackup/internal/domain"
 )
 
 const maxJSONBody = 1 << 20
@@ -27,6 +30,44 @@ type apiError struct {
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]apiError{"error": {Code: code, Message: message}})
+}
+
+// fail answers with the error's own status and message when it is a *domain.Error,
+// and with a generic 500 otherwise (the details go to the log only).
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
+	e, ok := domain.AsError(err)
+	if !ok {
+		s.internalError(w, r, err)
+		return
+	}
+	if e.Kind == domain.KindTooManyRequests && e.RetryAfter > 0 {
+		w.Header().Set("Retry-After", fmt.Sprint(int(math.Ceil(e.RetryAfter.Seconds()))))
+	}
+	writeError(w, statusFor(e.Kind), e.Code, e.Message)
+}
+
+func statusFor(k domain.Kind) int {
+	switch k {
+	case domain.KindInvalid:
+		return http.StatusBadRequest
+	case domain.KindUnauthenticated:
+		return http.StatusUnauthorized
+	case domain.KindForbidden:
+		return http.StatusForbidden
+	case domain.KindNotFound:
+		return http.StatusNotFound
+	case domain.KindConflict:
+		return http.StatusConflict
+	case domain.KindTooManyRequests:
+		return http.StatusTooManyRequests
+	case domain.KindTooLarge:
+		return http.StatusRequestEntityTooLarge
+	case domain.KindInsufficientStorage:
+		return http.StatusInsufficientStorage
+	case domain.KindUnavailable:
+		return http.StatusServiceUnavailable
+	}
+	return http.StatusInternalServerError
 }
 
 func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error) {

@@ -1,0 +1,78 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"io/fs"
+
+	"github.com/giorey01/webuniversalbackup/internal/domain"
+	"github.com/giorey01/webuniversalbackup/internal/jobs"
+	"github.com/giorey01/webuniversalbackup/internal/service"
+)
+
+// The interfaces below are what the controllers need from the service layer.
+// service.Accounts and jobs.Manager implement them; tests may use fakes.
+
+type AccountService interface {
+	Login(ctx context.Context, in service.LoginInput) (service.LoginResult, error)
+	Authenticate(ctx context.Context, secret string) (domain.Principal, error)
+	Logout(ctx context.Context, p domain.Principal) error
+	ChangePassword(ctx context.Context, p domain.Principal, current, next, clientIP string) error
+	ListSessions(ctx context.Context, p domain.Principal) ([]domain.Credential, error)
+	EndSession(ctx context.Context, p domain.Principal, id string) error
+	ListTokens(ctx context.Context, p domain.Principal) ([]domain.Credential, error)
+	CreateToken(ctx context.Context, p domain.Principal, name string, expiresInDays *int) (service.NewToken, error)
+	RevokeToken(ctx context.Context, p domain.Principal, id string) error
+
+	BeginTOTP(ctx context.Context, p domain.Principal, password, clientIP string) (service.TOTPSetup, error)
+	ConfirmTOTP(ctx context.Context, p domain.Principal, code string) ([]string, error)
+	DisableTOTP(ctx context.Context, p domain.Principal, password, totpCode, recoveryCode, clientIP string) error
+	TOTPStatus(ctx context.Context, p domain.Principal) (enabled bool, recoveryCodesLeft int, err error)
+
+	ListUsers(ctx context.Context, actor domain.Principal) ([]domain.User, error)
+	CreateUser(ctx context.Context, actor *domain.Principal, in service.CreateUserInput) (domain.User, error)
+	UpdateUser(ctx context.Context, actor domain.Principal, id string, in service.UpdateUserInput) (domain.User, error)
+	DeleteUser(ctx context.Context, actor domain.Principal, id string) error
+}
+
+type JobService interface {
+	Create(ctx context.Context, userID, kind string, params json.RawMessage, idempotencyKey string) (domain.Job, bool, error)
+	Get(ctx context.Context, userID, id string) (domain.Job, error)
+	List(ctx context.Context, userID string, limit int, before string) ([]domain.Job, error)
+	Cancel(ctx context.Context, userID, id string) (domain.Job, error)
+	Subscribe(jobID string) *jobs.Subscription
+}
+
+type UploadService interface {
+	Create(ctx context.Context, p domain.Principal, deviceName string) (domain.Upload, error)
+	List(ctx context.Context, p domain.Principal) ([]domain.Upload, error)
+	Get(ctx context.Context, p domain.Principal, id string) (domain.Upload, []domain.UploadFile, error)
+	AddFile(ctx context.Context, p domain.Principal, uploadID string, in service.AddFileInput) (domain.UploadFile, error)
+	WriteChunk(ctx context.Context, p domain.Principal, uploadID, fileID string, offset int64, body io.Reader) (domain.UploadFile, error)
+	Commit(ctx context.Context, p domain.Principal, uploadID string) (domain.Job, error)
+	Abort(ctx context.Context, p domain.Principal, uploadID string) error
+}
+
+type SnapshotService interface {
+	List(ctx context.Context, p domain.Principal) ([]domain.Snapshot, error)
+	Browse(ctx context.Context, p domain.Principal, snapshotID, path string) (domain.Entry, []domain.Entry, error)
+	Download(ctx context.Context, p domain.Principal, snapshotID, path string) (service.Download, error)
+	Delete(ctx context.Context, p domain.Principal, snapshotID string) error
+}
+
+// HealthChecker reports whether the database answers.
+type HealthChecker interface {
+	Ping(ctx context.Context) error
+}
+
+// Services groups the dependencies of the HTTP layer.
+type Services struct {
+	Accounts  AccountService
+	Jobs      JobService
+	Uploads   UploadService
+	Snapshots SnapshotService
+	Health    HealthChecker
+	// Web holds the built web app; nil serves the API only.
+	Web fs.FS
+}

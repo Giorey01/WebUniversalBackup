@@ -2,34 +2,29 @@ package httpapi
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/giorey01/webuniversalbackup/internal/store"
+	"github.com/giorey01/webuniversalbackup/internal/domain"
 )
 
 const sessionCookie = "wub_session"
 
 type ctxKey int
 
-const (
-	userKey ctxKey = iota
-	credentialKey
-)
+const principalKey ctxKey = iota
 
-func userFrom(ctx context.Context) store.User { return ctx.Value(userKey).(store.User) }
-
-func credentialFrom(ctx context.Context) store.Credential {
-	return ctx.Value(credentialKey).(store.Credential)
+// principal returns who made the request. Only call it behind requireAuth.
+func principal(r *http.Request) domain.Principal {
+	return r.Context().Value(principalKey).(domain.Principal)
 }
 
 func isSafeMethod(m string) bool {
 	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
 }
 
-func (s *Server) requireAuth(next http.Handler, admin bool) http.Handler {
+func (s *Server) requireAuth(next http.Handler, level access) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		secret, viaCookie := "", false
 		if h := r.Header.Get("Authorization"); h != "" {
@@ -52,25 +47,24 @@ func (s *Server) requireAuth(next http.Handler, admin bool) http.Handler {
 			writeError(w, http.StatusForbidden, "bad_origin", "Requests authenticated by cookie must come from "+s.cfg.Origin()+".")
 			return
 		}
-		cred, user, err := s.store.Authenticate(r.Context(), secret)
-		if errors.Is(err, store.ErrNotFound) {
-			if viaCookie {
+		p, err := s.svc.Accounts.Authenticate(r.Context(), secret)
+		if err != nil {
+			if e, ok := domain.AsError(err); ok && e.Kind == domain.KindUnauthenticated && viaCookie {
 				http.SetCookie(w, s.expiredCookie())
 			}
-			writeError(w, http.StatusUnauthorized, "unauthorized", "The token is invalid or has expired. Sign in again.")
+			s.fail(w, r, err)
 			return
 		}
-		if err != nil {
-			s.internalError(w, r, err)
+		if s.cfg.RequireMFA && !p.User.TOTPEnabled && level != enrolling {
+			writeError(w, http.StatusForbidden, "mfa_enrollment_required",
+				"This server requires two-factor authentication. Turn it on with POST /v1/me/totp first.")
 			return
 		}
-		if admin && !user.IsAdmin {
+		if level == adminOnly && !p.User.IsAdmin {
 			writeError(w, http.StatusForbidden, "forbidden", "Only administrators can do this.")
 			return
 		}
-		ctx := context.WithValue(r.Context(), userKey, user)
-		ctx = context.WithValue(ctx, credentialKey, cred)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey, p)))
 	})
 }
 

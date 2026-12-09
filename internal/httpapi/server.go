@@ -1,4 +1,6 @@
-// Package httpapi implements the HTTP API described in api/openapi.yaml.
+// Package httpapi is the HTTP layer: routing, middleware and thin controllers that
+// decode requests, call a service and encode the answer. The operations must match
+// api/openapi.yaml; TestRoutesMatchContract enforces it.
 package httpapi
 
 import (
@@ -9,39 +11,42 @@ import (
 	"strings"
 	"time"
 
-	"github.com/giorey01/webuniversalbackup/internal/auth"
 	"github.com/giorey01/webuniversalbackup/internal/config"
-	"github.com/giorey01/webuniversalbackup/internal/jobs"
-	"github.com/giorey01/webuniversalbackup/internal/store"
 )
 
 type Server struct {
-	cfg     config.Config
-	store   *store.Store
-	jobs    *jobs.Manager
-	log     *slog.Logger
-	limiter *auth.LoginLimiter
-	version string
+	cfg config.Config
+	log *slog.Logger
+	svc Services
+
+	system  *systemController
+	auth    *authController
+	account *accountController
+	users   *userController
+	jobs    *jobController
+
+	uploads   *uploadController
+	snapshots *snapshotController
 }
 
-func New(cfg config.Config, st *store.Store, jm *jobs.Manager, log *slog.Logger, version string) *Server {
-	return &Server{
-		cfg:     cfg,
-		store:   st,
-		jobs:    jm,
-		log:     log,
-		limiter: auth.NewLoginLimiter(cfg.MaxLoginFails, 15*time.Minute),
-		version: version,
-	}
+func New(cfg config.Config, svc Services, log *slog.Logger, version string) *Server {
+	s := &Server{cfg: cfg, log: log, svc: svc}
+	s.system = &systemController{health: svc.Health, version: version}
+	s.auth = &authController{srv: s, accounts: svc.Accounts}
+	s.account = &accountController{srv: s, accounts: svc.Accounts}
+	s.users = &userController{srv: s, accounts: svc.Accounts}
+	s.jobs = &jobController{srv: s, jobs: svc.Jobs}
+	s.uploads = &uploadController{srv: s, uploads: svc.Uploads}
+	s.snapshots = &snapshotController{srv: s, snapshots: svc.Snapshots}
+	return s
 }
 
-// Route is one operation of the API. The list must match api/openapi.yaml;
-// TestRoutesMatchContract enforces it.
+// Route is one operation of the API.
 type Route struct {
 	Method  string
 	Path    string
 	Auth    access
-	Handler func(http.ResponseWriter, *http.Request)
+	Handler http.HandlerFunc
 }
 
 type access int
@@ -50,44 +55,44 @@ const (
 	public access = iota
 	signedIn
 	adminOnly
+	// enrolling routes stay open to signed-in users without two-factor
+	// authentication when the server requires it, so they can set it up.
+	enrolling
 )
 
+// Routes lists every operation, grouped by controller.
 func (s *Server) Routes() []Route {
-	return []Route{
-		{"GET", "/v1/health", public, s.getHealth},
-		{"GET", "/v1/openapi.yaml", public, s.getOpenAPI},
-		{"POST", "/v1/auth/login", public, s.login},
-		{"POST", "/v1/auth/logout", signedIn, s.logout},
-		{"GET", "/v1/me", signedIn, s.getMe},
-		{"GET", "/v1/tokens", signedIn, s.listTokens},
-		{"POST", "/v1/tokens", signedIn, s.createToken},
-		{"DELETE", "/v1/tokens/{id}", signedIn, s.deleteToken},
-		{"GET", "/v1/users", adminOnly, s.listUsers},
-		{"POST", "/v1/users", adminOnly, s.createUser},
-		{"GET", "/v1/jobs", signedIn, s.listJobs},
-		{"POST", "/v1/jobs", signedIn, s.createJob},
-		{"GET", "/v1/jobs/{id}", signedIn, s.getJob},
-		{"POST", "/v1/jobs/{id}/cancel", signedIn, s.cancelJob},
-		{"GET", "/v1/jobs/{id}/events", signedIn, s.followJob},
+	var all []Route
+	for _, group := range [][]Route{
+		s.system.routes(), s.auth.routes(), s.account.routes(), s.users.routes(), s.jobs.routes(),
+		s.uploads.routes(), s.snapshots.routes(),
+	} {
+		all = append(all, group...)
 	}
+	return all
 }
 
 // Handler returns the complete HTTP handler with middleware applied.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	for _, r := range s.Routes() {
-		h := http.HandlerFunc(r.Handler)
-		var wrapped http.Handler = h
-		switch r.Auth {
-		case signedIn:
-			wrapped = s.requireAuth(h, false)
-		case adminOnly:
-			wrapped = s.requireAuth(h, true)
+		var h http.Handler = r.Handler
+		if r.Auth != public {
+			h = s.requireAuth(h, r.Auth)
 		}
-		mux.Handle(r.Method+" "+r.Path, wrapped)
+		mux.Handle(r.Method+" "+r.Path, h)
+	}
+	var web http.HandlerFunc
+	if s.svc.Web != nil {
+		web = staticHandler(s.svc.Web)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, http.StatusNotFound, "not_found", "There is no API operation at this path. See /v1/openapi.yaml.")
+		isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
+		if web == nil || !isRead || r.URL.Path == "/v1" || strings.HasPrefix(r.URL.Path, "/v1/") {
+			writeError(w, http.StatusNotFound, "not_found", "There is no API operation at this path. See /v1/openapi.yaml.")
+			return
+		}
+		web(w, r)
 	})
 	return s.recoverer(s.securityHeaders(s.accessLog(mux)))
 }
@@ -98,11 +103,13 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		Addr:              s.cfg.Listen,
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      60 * time.Second, // event streams lift this per request
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    64 << 10,
-		BaseContext:       func(net.Listener) context.Context { return ctx },
+		// Per-request deadlines: uploads, downloads and event streams extend them
+		// with http.ResponseController where they need to.
+		ReadTimeout:    60 * time.Second,
+		WriteTimeout:   60 * time.Second,
+		IdleTimeout:    120 * time.Second,
+		MaxHeaderBytes: 64 << 10,
+		BaseContext:    func(net.Listener) context.Context { return ctx },
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
@@ -115,23 +122,6 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
-}
-
-// RunJanitor periodically removes expired sessions and stale rate-limit entries.
-func (s *Server) RunJanitor(ctx context.Context) {
-	t := time.NewTicker(10 * time.Minute)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			s.limiter.Sweep()
-			if err := s.store.DeleteExpiredCredentials(ctx); err != nil && ctx.Err() == nil {
-				s.log.Error("delete expired credentials", "err", err)
-			}
-		}
-	}
 }
 
 // clientIP returns the address used for rate limiting.

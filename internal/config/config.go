@@ -4,8 +4,10 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +23,21 @@ type Config struct {
 	SessionTTL    time.Duration
 	LogLevel      slog.Level
 	MaxLoginFails int
+
+	// MasterKeyFile holds the key that seals repository passwords. Back it up
+	// apart from the data: without it the backups cannot be decrypted.
+	MasterKeyFile string
+	// MaxFileSize is the largest single file accepted by browser uploads (0: no limit).
+	MaxFileSize int64
+	// StagingQuota bounds the bytes one user may have waiting in uploads (0: no limit).
+	StagingQuota int64
+	// MinFreeSpace is kept free on the data disk; uploads that would eat into it are refused.
+	MinFreeSpace int64
+	// UploadTTL is how long an upload stays open before its files are discarded.
+	UploadTTL time.Duration
+	// RequireMFA blocks users without two-factor authentication from everything
+	// except setting it up.
+	RequireMFA bool
 }
 
 // Load reads WUB_* variables. Every variable has a default suited to running in Docker.
@@ -50,7 +67,50 @@ func Load() (Config, error) {
 	if err := c.LogLevel.UnmarshalText([]byte(env("WUB_LOG_LEVEL", "info"))); err != nil {
 		return c, fmt.Errorf("WUB_LOG_LEVEL must be debug, info, warn or error")
 	}
+	c.MasterKeyFile = env("WUB_MASTER_KEY_FILE", filepath.Join(c.DataDir, "master.key"))
+	for _, v := range []struct {
+		name, def string
+		dst       *int64
+	}{
+		{"WUB_MAX_FILE_SIZE", "50GiB", &c.MaxFileSize},
+		{"WUB_STAGING_QUOTA", "100GiB", &c.StagingQuota},
+		{"WUB_MIN_FREE_SPACE", "2GiB", &c.MinFreeSpace},
+	} {
+		if *v.dst, err = ParseSize(env(v.name, v.def)); err != nil {
+			return c, fmt.Errorf("%s: %w", v.name, err)
+		}
+	}
+	if c.RequireMFA, err = strconv.ParseBool(env("WUB_REQUIRE_MFA", "false")); err != nil {
+		return c, fmt.Errorf("WUB_REQUIRE_MFA must be true or false")
+	}
+	if c.UploadTTL, err = time.ParseDuration(env("WUB_UPLOAD_TTL", "48h")); err != nil || c.UploadTTL <= 0 {
+		return c, fmt.Errorf("WUB_UPLOAD_TTL must be a positive duration such as 48h")
+	}
 	return c, nil
+}
+
+// ParseSize reads a byte count such as "1048576", "500MiB", "50GiB" or "2TB".
+func ParseSize(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	units := []struct {
+		suffix string
+		mult   int64
+	}{
+		{"TiB", 1 << 40}, {"GiB", 1 << 30}, {"MiB", 1 << 20}, {"KiB", 1 << 10},
+		{"TB", 1e12}, {"GB", 1e9}, {"MB", 1e6}, {"KB", 1e3}, {"B", 1},
+	}
+	mult := int64(1)
+	for _, u := range units {
+		if strings.HasSuffix(s, u.suffix) {
+			s, mult = strings.TrimSpace(strings.TrimSuffix(s, u.suffix)), u.mult
+			break
+		}
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 || (n > 0 && mult > math.MaxInt64/n) {
+		return 0, fmt.Errorf("must be a size such as 500MiB or 50GiB")
+	}
+	return n * mult, nil
 }
 
 // SecureCookies reports whether cookies must carry the Secure flag.

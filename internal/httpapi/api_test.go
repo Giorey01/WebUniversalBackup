@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -20,8 +21,11 @@ import (
 	"github.com/giorey01/webuniversalbackup/api"
 	"github.com/giorey01/webuniversalbackup/internal/auth"
 	"github.com/giorey01/webuniversalbackup/internal/config"
+	"github.com/giorey01/webuniversalbackup/internal/domain"
 	"github.com/giorey01/webuniversalbackup/internal/jobs"
+	"github.com/giorey01/webuniversalbackup/internal/service"
 	"github.com/giorey01/webuniversalbackup/internal/store"
+	"github.com/giorey01/webuniversalbackup/internal/vault"
 )
 
 // blockingHandler runs until released or canceled, so tests control job timing.
@@ -59,6 +63,19 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, envOptions{})
+}
+
+type envOptions struct {
+	requireMFA bool
+	// extra adds services and job kinds before the workers start.
+	extra func(st *store.Store, jm *jobs.Manager, svc *Services, log *slog.Logger)
+}
+
+// newEnvWith builds a server over an in-memory database.
+func newEnvWith(t *testing.T, opts envOptions) *env {
+	t.Helper()
+	extra := opts.extra
 	ctx, cancel := context.WithCancel(context.Background())
 	st, err := store.OpenMemory(ctx)
 	if err != nil {
@@ -68,13 +85,23 @@ func newEnv(t *testing.T) *env {
 	jm := jobs.NewManager(st, log, 1)
 	release := make(chan struct{})
 	jm.Register("test.block", blockingHandler{release: release})
+	v, err := vault.Create(filepath.Join(t.TempDir(), "master.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts := service.NewAccounts(service.AccountsDeps{Users: st, Creds: st, MFA: st, Sealer: v},
+		service.AccountsConfig{SessionTTL: time.Hour, MaxLoginFails: 3}, log)
+	svc := Services{Accounts: accounts, Jobs: jm, Health: st}
+	if extra != nil {
+		extra(st, jm, &svc, log)
+	}
 	wait, err := jm.Start(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	u, _ := url.Parse("https://backup.example.com")
-	cfg := config.Config{PublicURL: u, SessionTTL: time.Hour, MaxLoginFails: 3}
-	ts := httptest.NewServer(New(cfg, st, jm, log, "test").Handler())
+	cfg := config.Config{PublicURL: u, TrustProxy: true, RequireMFA: opts.requireMFA}
+	ts := httptest.NewServer(New(cfg, svc, log, "test").Handler())
 	t.Cleanup(func() {
 		ts.Close()
 		cancel()
@@ -143,7 +170,7 @@ func (e *env) login(email, pw string) string {
 
 func (e *env) waitStatus(token, id string, want string) map[string]any {
 	e.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		r := e.do("GET", "/v1/jobs/"+id, token, nil)
 		if r.body["status"] == want {
@@ -172,7 +199,7 @@ func TestRoutesMatchContract(t *testing.T) {
 		}
 	}
 	var inCode []string
-	for _, r := range (&Server{}).Routes() {
+	for _, r := range New(config.Config{}, Services{}, nil, "").Routes() {
 		inCode = append(inCode, r.Method+" "+r.Path)
 	}
 	sort.Strings(inSpec)
@@ -321,7 +348,7 @@ func TestJobLifecycle(t *testing.T) {
 		t.Fatalf("other user sees jobs: %v", r.body)
 	}
 
-	e.waitStatus(a, id, store.StatusRunning)
+	e.waitStatus(a, id, domain.JobRunning)
 
 	// Follow with SSE while the job finishes.
 	req, _ := http.NewRequest("GET", e.srv.URL+"/v1/jobs/"+id+"/events", nil)
@@ -345,7 +372,7 @@ func TestJobLifecycle(t *testing.T) {
 			}
 		}
 	}
-	if last == nil || last["status"] != store.StatusSucceededWithExclusions {
+	if last == nil || last["status"] != domain.JobSucceededWithExclusions {
 		t.Fatalf("last event: %v", last)
 	}
 	if p := last["progress"].(map[string]any); p["phase"] != "finishing" {
@@ -373,17 +400,17 @@ func TestCancelRunningJob(t *testing.T) {
 	e.addUser("a@example.com", "a good password", false)
 	a := e.login("a@example.com", "a good password")
 	id := e.do("POST", "/v1/jobs", a, map[string]any{"kind": "test.block"}).body["id"].(string)
-	e.waitStatus(a, id, store.StatusRunning)
+	e.waitStatus(a, id, domain.JobRunning)
 	r := e.do("POST", "/v1/jobs/"+id+"/cancel", a, nil)
 	if r.status != 200 {
 		t.Fatalf("cancel: %d", r.status)
 	}
-	j := e.waitStatus(a, id, store.StatusCanceled)
+	j := e.waitStatus(a, id, domain.JobCanceled)
 	if j["finished_at"] == nil {
 		t.Fatal("canceled job has no finished_at")
 	}
 	// Canceling again changes nothing.
-	if r := e.do("POST", "/v1/jobs/"+id+"/cancel", a, nil); r.body["status"] != store.StatusCanceled {
+	if r := e.do("POST", "/v1/jobs/"+id+"/cancel", a, nil); r.body["status"] != domain.JobCanceled {
 		t.Fatalf("second cancel: %v", r.body)
 	}
 }

@@ -1,4 +1,6 @@
-// Command wub-server runs the WebUniversalBackup server.
+// Command wub-server runs the WebUniversalBackup server. It is the composition
+// root: it reads the configuration, builds the adapters (SQLite, restic, vault),
+// the services and the HTTP layer, and wires them together.
 package main
 
 import (
@@ -19,11 +21,14 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/giorey01/webuniversalbackup/internal/auth"
 	"github.com/giorey01/webuniversalbackup/internal/config"
+	"github.com/giorey01/webuniversalbackup/internal/domain"
 	"github.com/giorey01/webuniversalbackup/internal/httpapi"
 	"github.com/giorey01/webuniversalbackup/internal/jobs"
+	"github.com/giorey01/webuniversalbackup/internal/service"
 	"github.com/giorey01/webuniversalbackup/internal/store"
+	"github.com/giorey01/webuniversalbackup/internal/vault"
+	"github.com/giorey01/webuniversalbackup/web"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -92,15 +97,59 @@ func serve() error {
 		log.Warn("no users yet: create the first administrator with `wub-server create-admin --email you@example.com`")
 	}
 
+	v, created, err := vault.OpenOrCreate(ctx, cfg.MasterKeyFile, st, store.ErrNotFound)
+	if err != nil {
+		return err
+	}
+	if created {
+		log.Warn("created a new master key: copy it somewhere safe, apart from the server; "+
+			"without it the backups cannot be decrypted", "file", cfg.MasterKeyFile)
+	}
+
+	// Services.
+	accounts := service.NewAccounts(service.AccountsDeps{Users: st, Creds: st, MFA: st, Sealer: v},
+		service.AccountsConfig{SessionTTL: cfg.SessionTTL, MaxLoginFails: cfg.MaxLoginFails}, log)
+	repos := service.NewRepositories(st, v,
+		service.ResticOpener(cfg.ResticBin, filepath.Join(cfg.DataDir, "cache")),
+		filepath.Join(cfg.DataDir, "repos"))
+	accounts.OnUserDeleted(repos)
+	snapshots := service.NewSnapshots(repos)
+
 	jm := jobs.NewManager(st, log, cfg.Workers)
+	uploads := service.NewUploads(st, jm, service.UploadsConfig{
+		StagingDir:   filepath.Join(cfg.DataDir, "staging"),
+		MaxFileSize:  cfg.MaxFileSize,
+		StagingQuota: cfg.StagingQuota,
+		MinFreeSpace: cfg.MinFreeSpace,
+		TTL:          cfg.UploadTTL,
+	}, log)
+	for _, dir := range []string{"repos", "staging", "cache"} {
+		if err := os.MkdirAll(filepath.Join(cfg.DataDir, dir), 0o700); err != nil {
+			return err
+		}
+	}
+
+	// Job kinds.
 	jm.Register("diagnostics", jobs.Diagnostics{ResticBin: cfg.ResticBin, DataDir: cfg.DataDir})
+	jm.Register("repo_maintenance", service.MaintenanceJob{Repos: repos})
+	jm.RegisterInternal(service.UploadBackupKind, service.UploadBackupJob{Uploads: uploads, Repos: repos})
 	waitWorkers, err := jm.Start(ctx)
 	if err != nil {
 		return err
 	}
 
-	srv := httpapi.New(cfg, st, jm, log, version)
-	go srv.RunJanitor(ctx)
+	srv := httpapi.New(cfg, httpapi.Services{
+		Accounts: accounts, Jobs: jm, Uploads: uploads, Snapshots: snapshots, Health: st,
+		Web: web.Files(),
+	}, log, version)
+	go every(ctx, 10*time.Minute, func() {
+		if err := accounts.CleanUp(ctx); err != nil && ctx.Err() == nil {
+			log.Error("clean up credentials", "err", err)
+		}
+		if err := uploads.Sweep(ctx); err != nil && ctx.Err() == nil {
+			log.Error("sweep uploads", "err", err)
+		}
+	})
 	err = srv.ListenAndServe(ctx)
 	stop()
 	waitWorkers()
@@ -111,21 +160,31 @@ func serve() error {
 	return err
 }
 
+// every runs fn at each tick until ctx ends.
+func every(ctx context.Context, d time.Duration, fn func()) {
+	t := time.NewTicker(d)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			fn()
+		}
+	}
+}
+
 func createAdmin(args []string) error {
 	fs := flag.NewFlagSet("create-admin", flag.ContinueOnError)
 	emailFlag := fs.String("email", "", "email address of the new administrator")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	email, err := httpapi.NormalizeEmail(*emailFlag)
-	if err != nil {
-		return fmt.Errorf("--email: %w", err)
+	if *emailFlag == "" {
+		return errors.New("--email is required")
 	}
 	password, err := readPassword()
 	if err != nil {
-		return err
-	}
-	if err := auth.ValidatePassword(password); err != nil {
 		return err
 	}
 	cfg, err := config.Load()
@@ -138,16 +197,15 @@ func createAdmin(args []string) error {
 		return err
 	}
 	defer st.Close()
-	hash, err := auth.HashPassword(password)
-	if err != nil {
-		return err
-	}
-	if _, err := st.CreateUser(ctx, email, hash, true); errors.Is(err, store.ErrConflict) {
-		return fmt.Errorf("a user with email %s already exists", email)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	accounts := service.NewAccounts(service.AccountsDeps{Users: st, Creds: st}, service.AccountsConfig{SessionTTL: cfg.SessionTTL}, log)
+	u, err := accounts.CreateUser(ctx, nil, service.CreateUserInput{Email: *emailFlag, Password: password, IsAdmin: true})
+	if e, ok := domain.AsError(err); ok {
+		return errors.New(e.Message)
 	} else if err != nil {
 		return err
 	}
-	fmt.Printf("Administrator %s created.\n", email)
+	fmt.Printf("Administrator %s created.\n", u.Email)
 	return nil
 }
 

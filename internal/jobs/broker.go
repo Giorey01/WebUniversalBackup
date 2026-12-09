@@ -3,7 +3,7 @@ package jobs
 import (
 	"sync"
 
-	"github.com/giorey01/webuniversalbackup/internal/store"
+	"github.com/giorey01/webuniversalbackup/internal/domain"
 )
 
 // Broker fans out job updates to subscribers of a single job.
@@ -15,7 +15,7 @@ type Broker struct {
 }
 
 type Subscription struct {
-	C     chan store.Job
+	C     chan domain.Job
 	jobID string
 	b     *Broker
 }
@@ -23,7 +23,7 @@ type Subscription struct {
 func NewBroker() *Broker { return &Broker{subs: map[string]map[*Subscription]struct{}{}} }
 
 func (b *Broker) Subscribe(jobID string) *Subscription {
-	s := &Subscription{C: make(chan store.Job, 1), jobID: jobID, b: b}
+	s := &Subscription{C: make(chan domain.Job, 1), jobID: jobID, b: b}
 	b.mu.Lock()
 	if b.subs[jobID] == nil {
 		b.subs[jobID] = map[*Subscription]struct{}{}
@@ -42,7 +42,7 @@ func (s *Subscription) Close() {
 	s.b.mu.Unlock()
 }
 
-func (b *Broker) Publish(job store.Job) {
+func (b *Broker) Publish(job domain.Job) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for s := range b.subs[job.ID] {

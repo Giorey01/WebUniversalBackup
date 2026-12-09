@@ -25,15 +25,6 @@ func TestHashAndVerify(t *testing.T) {
 	}
 }
 
-func TestValidatePassword(t *testing.T) {
-	if ValidatePassword("short") == nil {
-		t.Fatal("short password accepted")
-	}
-	if ValidatePassword("long enough password") != nil {
-		t.Fatal("valid password rejected")
-	}
-}
-
 func TestLoginLimiter(t *testing.T) {
 	clock := time.Unix(0, 0)
 	l := NewLoginLimiter(3, time.Minute)

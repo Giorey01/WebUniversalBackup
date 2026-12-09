@@ -1,4 +1,5 @@
-// Package store owns the SQLite database: opening it, migrations and queries.
+// Package store is the SQLite implementation of the repositories that the services
+// and the job engine declare. It owns the schema, migrations and every query.
 package store
 
 import (
@@ -7,7 +8,6 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -15,16 +15,18 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/giorey01/webuniversalbackup/internal/domain"
 )
 
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
 // ErrNotFound is returned when a row does not exist or is not visible to the caller.
-var ErrNotFound = errors.New("not found")
+var ErrNotFound = domain.ErrNotFound
 
 // ErrConflict is returned when a unique constraint is violated.
-var ErrConflict = errors.New("conflict")
+var ErrConflict = domain.ErrConflict
 
 type Store struct {
 	db *sql.DB
@@ -119,14 +121,16 @@ func NewID() string {
 	return hex.EncodeToString(b)
 }
 
-const timeFormat = time.RFC3339Nano
+// timeFormat has a fixed width, so stored times sort correctly as strings.
+// (RFC3339Nano drops trailing zeros: ".8Z" would sort after ".80001Z".)
+const timeFormat = "2006-01-02T15:04:05.000000000Z07:00"
 
 func now() string { return time.Now().UTC().Format(timeFormat) }
 
 func formatTime(t time.Time) string { return t.UTC().Format(timeFormat) }
 
 func parseTime(s string) time.Time {
-	t, _ := time.Parse(timeFormat, s)
+	t, _ := time.Parse(time.RFC3339Nano, s) // also reads rows written before the fixed-width format
 	return t
 }
 

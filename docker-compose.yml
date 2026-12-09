@@ -12,6 +12,9 @@ services:
       WUB_PUBLIC_URL: https://${WUB_DOMAIN:?set WUB_DOMAIN in .env}
       WUB_TRUST_PROXY_HEADERS: "true"
       WUB_LOG_LEVEL: ${WUB_LOG_LEVEL:-info}
+      WUB_REQUIRE_MFA: ${WUB_REQUIRE_MFA:-false}
+      WUB_MAX_FILE_SIZE: ${WUB_MAX_FILE_SIZE:-50GiB}
+      WUB_STAGING_QUOTA: ${WUB_STAGING_QUOTA:-100GiB}
     volumes:
       - wub-data:/data
     # Not published: only Caddy reaches it, over the internal network.

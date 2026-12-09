@@ -5,60 +5,25 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"time"
+
+	"github.com/giorey01/webuniversalbackup/internal/domain"
 )
-
-// Job statuses. Terminal statuses never change again.
-const (
-	StatusQueued                  = "queued"
-	StatusRunning                 = "running"
-	StatusCanceling               = "canceling"
-	StatusSucceeded               = "succeeded"
-	StatusSucceededWithExclusions = "succeeded_with_exclusions"
-	StatusFailed                  = "failed"
-	StatusCanceled                = "canceled"
-	StatusInterrupted             = "interrupted"
-)
-
-func IsTerminal(status string) bool {
-	switch status {
-	case StatusSucceeded, StatusSucceededWithExclusions, StatusFailed, StatusCanceled, StatusInterrupted:
-		return true
-	}
-	return false
-}
-
-type Job struct {
-	ID             string
-	UserID         string
-	Kind           string
-	Status         string
-	Params         json.RawMessage
-	Progress       json.RawMessage
-	Result         json.RawMessage
-	Error          string
-	IdempotencyKey string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	StartedAt      *time.Time
-	FinishedAt     *time.Time
-}
 
 const jobColumns = `id, user_id, kind, status, params, progress, result, error, idempotency_key,
 	created_at, updated_at, started_at, finished_at`
 
-func scanJob(row interface{ Scan(...any) error }) (Job, error) {
-	var j Job
+func scanJob(row interface{ Scan(...any) error }) (domain.Job, error) {
+	var j domain.Job
 	var params, progress string
 	var result, errMsg, idem, started, finished sql.NullString
 	var created, updated string
 	err := row.Scan(&j.ID, &j.UserID, &j.Kind, &j.Status, &params, &progress, &result, &errMsg, &idem,
 		&created, &updated, &started, &finished)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Job{}, ErrNotFound
+		return domain.Job{}, ErrNotFound
 	}
 	if err != nil {
-		return Job{}, err
+		return domain.Job{}, err
 	}
 	j.Params, j.Progress = json.RawMessage(params), json.RawMessage(progress)
 	if result.Valid {
@@ -79,7 +44,7 @@ func nullString(s string) any {
 
 // CreateJob inserts a queued job. If idempotencyKey is set and the user already has a job
 // with that key, the existing job is returned with created=false.
-func (s *Store) CreateJob(ctx context.Context, userID, kind string, params json.RawMessage, idempotencyKey string) (job Job, created bool, err error) {
+func (s *Store) CreateJob(ctx context.Context, userID, kind string, params json.RawMessage, idempotencyKey string) (job domain.Job, created bool, err error) {
 	if len(params) == 0 {
 		params = json.RawMessage(`{}`)
 	}
@@ -88,31 +53,31 @@ func (s *Store) CreateJob(ctx context.Context, userID, kind string, params json.
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO jobs (id, user_id, kind, status, params, idempotency_key, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, userID, kind, StatusQueued, string(params), nullString(idempotencyKey), ts, ts)
+		id, userID, kind, domain.JobQueued, string(params), nullString(idempotencyKey), ts, ts)
 	if isUniqueViolation(err) && idempotencyKey != "" {
 		j, err := scanJob(s.db.QueryRowContext(ctx,
 			`SELECT `+jobColumns+` FROM jobs WHERE user_id = ? AND idempotency_key = ?`, userID, idempotencyKey))
 		return j, false, err
 	}
 	if err != nil {
-		return Job{}, false, err
+		return domain.Job{}, false, err
 	}
 	j, err := s.GetJob(ctx, id)
 	return j, true, err
 }
 
-func (s *Store) GetJob(ctx context.Context, id string) (Job, error) {
+func (s *Store) GetJob(ctx context.Context, id string) (domain.Job, error) {
 	return scanJob(s.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE id = ?`, id))
 }
 
 // GetUserJob returns the job only if it belongs to userID.
-func (s *Store) GetUserJob(ctx context.Context, userID, id string) (Job, error) {
+func (s *Store) GetUserJob(ctx context.Context, userID, id string) (domain.Job, error) {
 	return scanJob(s.db.QueryRowContext(ctx,
 		`SELECT `+jobColumns+` FROM jobs WHERE id = ? AND user_id = ?`, id, userID))
 }
 
 // ListUserJobs lists a user's jobs, newest first. before is an optional cursor (a job id).
-func (s *Store) ListUserJobs(ctx context.Context, userID string, limit int, before string) ([]Job, error) {
+func (s *Store) ListUserJobs(ctx context.Context, userID string, limit int, before string) ([]domain.Job, error) {
 	q := `SELECT ` + jobColumns + ` FROM jobs WHERE user_id = ?`
 	args := []any{userID}
 	if before != "" {
@@ -126,7 +91,7 @@ func (s *Store) ListUserJobs(ctx context.Context, userID string, limit int, befo
 		return nil, err
 	}
 	defer rows.Close()
-	out := []Job{}
+	out := []domain.Job{}
 	for rows.Next() {
 		j, err := scanJob(rows)
 		if err != nil {
@@ -139,18 +104,18 @@ func (s *Store) ListUserJobs(ctx context.Context, userID string, limit int, befo
 
 // ClaimNextJob atomically moves the oldest queued job to running and returns it.
 // It returns ErrNotFound when the queue is empty.
-func (s *Store) ClaimNextJob(ctx context.Context) (Job, error) {
+func (s *Store) ClaimNextJob(ctx context.Context) (domain.Job, error) {
 	ts := now()
 	return scanJob(s.db.QueryRowContext(ctx, `
 		UPDATE jobs SET status = ?, started_at = ?, updated_at = ?
 		WHERE id = (SELECT id FROM jobs WHERE status = ? ORDER BY created_at, id LIMIT 1)
-		RETURNING `+jobColumns, StatusRunning, ts, ts, StatusQueued))
+		RETURNING `+jobColumns, domain.JobRunning, ts, ts, domain.JobQueued))
 }
 
 func (s *Store) UpdateJobProgress(ctx context.Context, id string, progress json.RawMessage) error {
 	_, err := s.db.ExecContext(ctx,
 		`UPDATE jobs SET progress = ?, updated_at = ? WHERE id = ? AND status IN (?, ?)`,
-		string(progress), now(), id, StatusRunning, StatusCanceling)
+		string(progress), now(), id, domain.JobRunning, domain.JobCanceling)
 	return err
 }
 
@@ -164,7 +129,7 @@ func (s *Store) FinishJob(ctx context.Context, id, status string, result json.Ra
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE jobs SET status = ?, result = ?, error = ?, finished_at = ?, updated_at = ?
 		WHERE id = ? AND status IN (?, ?, ?)`,
-		status, res, nullString(errMsg), ts, ts, id, StatusQueued, StatusRunning, StatusCanceling)
+		status, res, nullString(errMsg), ts, ts, id, domain.JobQueued, domain.JobRunning, domain.JobCanceling)
 	return err
 }
 
@@ -178,9 +143,9 @@ func (s *Store) RequestCancel(ctx context.Context, userID, id string) (string, e
 			finished_at = CASE status WHEN ? THEN ? ELSE finished_at END,
 			updated_at = ?
 		WHERE id = ? AND user_id = ? AND status IN (?, ?)`,
-		StatusQueued, StatusCanceled, StatusCanceling,
-		StatusQueued, ts,
-		ts, id, userID, StatusQueued, StatusRunning)
+		domain.JobQueued, domain.JobCanceled, domain.JobCanceling,
+		domain.JobQueued, ts,
+		ts, id, userID, domain.JobQueued, domain.JobRunning)
 	if err != nil {
 		return "", err
 	}
@@ -198,8 +163,8 @@ func (s *Store) MarkInterrupted(ctx context.Context) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE jobs SET status = ?, error = ?, finished_at = ?, updated_at = ?
 		WHERE status IN (?, ?)`,
-		StatusInterrupted, "the server stopped while this job was running", ts, ts,
-		StatusRunning, StatusCanceling)
+		domain.JobInterrupted, "the server stopped while this job was running", ts, ts,
+		domain.JobRunning, domain.JobCanceling)
 	if err != nil {
 		return 0, err
 	}

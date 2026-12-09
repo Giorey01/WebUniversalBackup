@@ -1,10 +1,16 @@
 openapi: 3.1.0
 info:
   title: WebUniversalBackup API
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Every feature of WebUniversalBackup is available through this API. The web app
     and the desktop agent are clients of it like any other.
+
+    Two-factor authentication: when a user has turned it on, `POST /v1/auth/login`
+    answers 401 `mfa_required` until the request also carries `totp_code` (from an
+    authenticator app) or `recovery_code`. A server may require it for everyone
+    (`WUB_REQUIRE_MFA`): then users without it get 403 `mfa_enrollment_required`
+    from every operation except those under `/v1/me` and sign-out.
 
     Authentication: send `Authorization: Bearer <token>`. A token comes from
     `POST /v1/auth/login` (a session that expires) or `POST /v1/tokens` (a named
@@ -13,6 +19,19 @@ info:
 
     Long work runs as jobs: create one with `POST /v1/jobs`, then read it with
     `GET /v1/jobs/{id}` or follow it with `GET /v1/jobs/{id}/events`.
+
+    Backing up files from a browser or a script:
+    1. `POST /v1/uploads` opens an upload.
+    2. For each file, `POST /v1/uploads/{id}/files` declares its path and size, then
+       `PUT /v1/uploads/{id}/files/{file_id}?offset=N` sends its bytes in chunks of up
+       to 64 MiB. After a broken connection, `GET /v1/uploads/{id}` tells how many
+       bytes of each file arrived; continue from there.
+    3. `POST /v1/uploads/{id}/commit` starts a backup job. Files refused or not fully
+       sent are listed in the job's `result.exclusions`, and the job ends as
+       `succeeded_with_exclusions`.
+
+    Each user's backups are kept in a private restic repository, encrypted with a
+    random password that the server keeps sealed with its master key.
 servers:
   - url: /
 security:
@@ -51,8 +70,8 @@ paths:
       summary: Sign in with email and password
       description: |
         Returns a session token and also sets it as an HttpOnly cookie.
-        After 5 failed attempts from the same address the endpoint answers 429
-        for 15 minutes.
+        After 5 failed attempts from the same address, or 50 on the same account
+        from any address, the endpoint answers 429 for 15 minutes.
       security: []
       requestBody:
         required: true
@@ -66,7 +85,18 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LoginResponse" }
         "400": { $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
+        "401":
+          description: |
+            `invalid_credentials`; `mfa_required` (send the request again with
+            `totp_code` or `recovery_code`); `invalid_mfa_code`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The account is disabled (`account_disabled`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "429": { $ref: "#/components/responses/Error" }
 
   /v1/auth/logout:
@@ -88,6 +118,160 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/User" }
         "401": { $ref: "#/components/responses/Error" }
+
+  /v1/me/password:
+    put:
+      operationId: changePassword
+      summary: Change your password
+      description: |
+        Ends all your other sessions. API tokens keep working; revoke them with
+        `DELETE /v1/tokens/{id}`. Wrong current passwords count as failed sign-ins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 12, maxLength: 256 }
+      responses:
+        "204": { description: Changed }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /v1/me/totp:
+    get:
+      operationId: getTOTPStatus
+      summary: Whether two-factor authentication is on
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, recovery_codes_left]
+                properties:
+                  enabled: { type: boolean }
+                  recovery_codes_left: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: beginTOTP
+      summary: Start turning on two-factor authentication
+      description: |
+        Returns a new secret to add to an authenticator app (show `otpauth_url` as a
+        QR code, or let the user type `secret`). Nothing changes until
+        `POST /v1/me/totp/confirm` with a first code. Needs your password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200":
+          description: The secret
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, otpauth_url]
+                properties:
+                  secret: { type: string, description: Base32. }
+                  otpauth_url: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: disableTOTP
+      summary: Turn off two-factor authentication
+      description: Needs your password and a current code or a recovery code.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+                totp_code: { type: string }
+                recovery_code: { type: string }
+      responses:
+        "204": { description: Turned off }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /v1/me/totp/confirm:
+    post:
+      operationId: confirmTOTP
+      summary: Turn on two-factor authentication with a first code
+      description: |
+        Returns 10 single-use recovery codes, shown only this once. Each lets you
+        sign in once without the phone; keep them somewhere safe.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, description: The 6-digit code the app shows now. }
+      responses:
+        "200":
+          description: Turned on
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recovery_codes]
+                properties:
+                  recovery_codes:
+                    type: array
+                    items: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/me/sessions:
+    get:
+      operationId: listSessions
+      summary: List your active sign-in sessions
+      responses:
+        "200":
+          description: Sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    items: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/me/sessions/{id}:
+    delete:
+      operationId: deleteSession
+      summary: End one of your sessions
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "204": { description: Ended }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
   /v1/tokens:
     get:
@@ -171,6 +355,302 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+
+  /v1/users/{id}:
+    patch:
+      operationId: updateUser
+      summary: Change a user's role, status or password (admins only)
+      description: |
+        Setting a password or disabling the user ends their sessions. A disabled
+        user cannot sign in and their API tokens stop working until re-enabled.
+        You cannot demote, disable or delete yourself (`self_lockout`).
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateUserRequest" }
+      responses:
+        "200":
+          description: The user after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteUser
+      summary: Delete a user and all their data (admins only)
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/uploads:
+    get:
+      operationId: listUploads
+      summary: List your recent uploads, newest first
+      responses:
+        "200":
+          description: Up to 50 uploads, without their files
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [uploads]
+                properties:
+                  uploads:
+                    type: array
+                    items: { $ref: "#/components/schemas/Upload" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createUpload
+      summary: Open an upload
+      description: |
+        An upload stays open for 48 hours by default (`expires_at`). Its files are
+        discarded if it is not committed by then.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                device_name:
+                  type: string
+                  maxLength: 64
+                  description: Labels the backup, such as "Giulia's iPhone". Default "browser".
+      responses:
+        "201":
+          description: Opened
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/uploads/{id}:
+    get:
+      operationId: getUpload
+      summary: Read an upload with its files and the bytes received of each
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: The upload, with `files`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Upload" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: abortUpload
+      summary: Discard an open upload and its files
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "204": { description: Discarded }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/uploads/{id}/files:
+    post:
+      operationId: addUploadFile
+      summary: Declare a file before sending its bytes
+      description: |
+        A file the server will not take (larger than its limit, or over your quota of
+        files waiting to be backed up) is still recorded, with status `rejected` and
+        a `reject_reason`, so the backup lists it among its exclusions.
+        Empty files are complete at once.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path, size]
+              properties:
+                path:
+                  type: string
+                  maxLength: 1024
+                  description: Relative and slash-separated, such as `DCIM/Camera/IMG_0001.jpg`.
+                size: { type: integer, minimum: 0 }
+                modified_at: { type: string, format: date-time }
+      responses:
+        "201":
+          description: Declared
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadFile" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: The path is taken (`path_conflict`) or the upload is closed (`upload_closed`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "507":
+          description: The server disk is almost full (`insufficient_storage`). Try again later.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/uploads/{id}/files/{file_id}:
+    put:
+      operationId: writeUploadChunk
+      summary: Send a chunk of a file's bytes
+      description: |
+        `offset` must equal the bytes the server already has (`received`); otherwise
+        the answer is 409 `offset_mismatch`. A chunk is at most 64 MiB. If the
+        connection breaks, the bytes that arrived are kept: read `received` with
+        `GET /v1/uploads/{id}` and continue.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+        - name: file_id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: offset
+          in: query
+          required: true
+          schema: { type: integer, minimum: 0 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: The file after this chunk
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadFile" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+
+  /v1/uploads/{id}/commit:
+    post:
+      operationId: commitUpload
+      summary: Close the upload and back it up
+      description: |
+        Starts an `upload_backup` job and returns it. Committing again returns the
+        same job. If the job fails or is canceled, the upload opens again so you can
+        commit it once more.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "202":
+          description: The backup job
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/snapshots:
+    get:
+      operationId: listSnapshots
+      summary: List your backups, newest first
+      responses:
+        "200":
+          description: Snapshots
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [snapshots]
+                properties:
+                  snapshots:
+                    type: array
+                    items: { $ref: "#/components/schemas/Snapshot" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/snapshots/{id}:
+    delete:
+      operationId: deleteSnapshot
+      summary: Delete a backup
+      description: |
+        The space is freed by the next `repo_maintenance` job with `prune: true`.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/snapshots/{id}/tree:
+    get:
+      operationId: browseSnapshot
+      summary: List a folder inside a backup
+      parameters:
+        - $ref: "#/components/parameters/ID"
+        - name: path
+          in: query
+          description: Absolute path inside the backup. Default `/`.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The entry at `path` and, for a folder, its contents (folders first)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entry, entries]
+                properties:
+                  entry: { $ref: "#/components/schemas/Entry" }
+                  entries:
+                    type: array
+                    items: { $ref: "#/components/schemas/Entry" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/snapshots/{id}/download:
+    get:
+      operationId: downloadFromSnapshot
+      summary: Download a file, or a folder as a zip
+      description: |
+        Always sent as an attachment. If reading fails midway the connection is
+        closed before the end, so an incomplete download is never mistaken for a
+        complete one.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The file's bytes, or a zip archive of the folder
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+            application/zip:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
   /v1/jobs:
     get:
@@ -338,6 +818,12 @@ components:
       properties:
         email: { type: string, format: email }
         password: { type: string }
+        totp_code:
+          type: string
+          description: The 6-digit code, when two-factor authentication is on.
+        recovery_code:
+          type: string
+          description: A single-use recovery code, instead of totp_code.
 
     LoginResponse:
       type: object
@@ -349,12 +835,37 @@ components:
 
     User:
       type: object
-      required: [id, email, is_admin, created_at]
+      required: [id, email, is_admin, disabled, totp_enabled, created_at]
       properties:
         id: { type: string }
         email: { type: string }
         is_admin: { type: boolean }
+        disabled: { type: boolean }
+        totp_enabled: { type: boolean }
         created_at: { type: string, format: date-time }
+
+    UpdateUserRequest:
+      type: object
+      description: Only the fields present are changed.
+      properties:
+        is_admin: { type: boolean }
+        disabled: { type: boolean }
+        password: { type: string, minLength: 12, maxLength: 256 }
+        reset_totp:
+          type: boolean
+          description: Turn off the user's two-factor authentication, for a lost phone.
+
+    Session:
+      type: object
+      required: [id, created_at, current]
+      properties:
+        id: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        current:
+          type: boolean
+          description: True for the session that made this request.
 
     CreateUserRequest:
       type: object
@@ -399,13 +910,18 @@ components:
       properties:
         kind:
           type: string
-          enum: [diagnostics]
+          enum: [diagnostics, repo_maintenance]
           description: |
-            `diagnostics` checks that the server can run backups. More kinds
-            (device backups, uploads, restores) are added as they are built.
+            `diagnostics` checks that the server can run backups.
+            `repo_maintenance` verifies your repository and, with `prune`, frees the
+            space of deleted backups. It never deletes backups by itself.
+            Upload backups (`upload_backup`) start with `POST /v1/uploads/{id}/commit`.
         params:
           type: object
-          description: Parameters for this kind. `diagnostics` takes none.
+          additionalProperties: true
+          description: |
+            `diagnostics` takes none. `repo_maintenance` takes `prune` (boolean) and
+            `read_data_percent` (0 to 100, how much stored data to re-read and verify).
 
     JobStatus:
       type: string
@@ -414,6 +930,62 @@ components:
         `succeeded_with_exclusions`: finished, but some items could not be included;
         `result.exclusions` lists them. `interrupted`: the server stopped while the
         job was running.
+
+    Upload:
+      type: object
+      required: [id, status, device_name, created_at, expires_at]
+      properties:
+        id: { type: string }
+        status:
+          type: string
+          enum: [open, committed, done, aborted, expired]
+        device_name: { type: string }
+        job_id: { type: string, description: The backup job, once committed. }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        files:
+          type: array
+          description: Present in `GET /v1/uploads/{id}`.
+          items: { $ref: "#/components/schemas/UploadFile" }
+
+    UploadFile:
+      type: object
+      required: [id, path, size, received, status]
+      properties:
+        id: { type: string }
+        path: { type: string }
+        size: { type: integer }
+        received: { type: integer, description: Bytes stored so far. Send the next chunk from here. }
+        modified_at: { type: string, format: date-time }
+        status:
+          type: string
+          enum: [pending, complete, rejected]
+        reject_reason: { type: string }
+
+    Snapshot:
+      type: object
+      required: [id, short_id, time, device, tags, files, bytes, data_added]
+      properties:
+        id: { type: string }
+        short_id: { type: string }
+        time: { type: string, format: date-time }
+        device: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+        files: { type: integer, description: Files in this backup. }
+        bytes: { type: integer, description: Total size of those files. }
+        data_added: { type: integer, description: New data stored after deduplication and compression. }
+
+    Entry:
+      type: object
+      required: [name, type, path, size, mtime]
+      properties:
+        name: { type: string }
+        type: { type: string, description: "`file`, `dir`, `symlink`, ..." }
+        path: { type: string }
+        size: { type: integer }
+        mtime: { type: string, format: date-time }
 
     Progress:
       type: object
@@ -433,11 +1005,14 @@ components:
         id: { type: string }
         kind: { type: string }
         status: { $ref: "#/components/schemas/JobStatus" }
-        params: { type: object }
+        params: { type: object, additionalProperties: true }
         progress: { $ref: "#/components/schemas/Progress" }
         result:
           type: object
-          description: Present when the job succeeded.
+          additionalProperties: true
+          description: |
+            Present when the job succeeded. `exclusions` lists what was not included,
+            as objects with `item` and `reason`.
         error:
           type: string
           description: Present when the job failed or was interrupted.

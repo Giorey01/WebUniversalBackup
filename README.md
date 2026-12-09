@@ -4,13 +4,15 @@ Backup di smartphone Android e iPhone/iPad su un server self-hosted, completi o
 granulari, comandati interamente da API. La webapp e l'agente desktop sono client
 dell'API come qualsiasi script.
 
-> **Stato: fase 1 di 5.** Il server, gli account, i token e il motore dei lavori
-> funzionano. I backup veri arrivano nelle fasi successive (vedi [Piano](#piano)).
+> **Stato: fase 2 di 5.** Funzionano account con 2FA, upload dal browser del telefono
+> con ripresa automatica, backup cifrati con restic, navigazione e download dei
+> file. L'agente desktop (backup completi) arriva nelle fasi successive (vedi [Piano](#piano)).
 
 ## Avvio con Docker
 
-Serve un host con Docker, un nome di dominio che punta a quell'host e le porte
-80 e 443 raggiungibili da internet. Caddy ottiene da solo il certificato HTTPS.
+Serve un host con Docker (con il componente **buildx**: su Arch `pacman -S docker-buildx`),
+un nome di dominio che punta a quell'host e le porte 80 e 443 raggiungibili da
+internet. Caddy ottiene da solo il certificato HTTPS.
 
 ```bash
 cp .env.example .env        # imposta WUB_DOMAIN
@@ -18,8 +20,47 @@ docker compose up -d --build
 docker compose exec server wub-server create-admin --email tu@example.com
 ```
 
+Poi apri `https://<WUB_DOMAIN>` dal telefono o dal computer.
+
 Per una prova sulla tua macchina usa `WUB_DOMAIN=localhost` e apri
 `https://localhost` accettando il certificato locale di Caddy.
+
+### ⚠️ Salva la master key
+
+Al primo avvio il server crea `/data/master.key` (lo dice anche nel log). Con
+questa chiave sono cifrate le password dei repository di ogni utente: **senza il
+file, i backup non si possono più decifrare.** Copiala in un posto sicuro, separato
+dal server:
+
+```bash
+docker compose cp server:/data/master.key ./master.key   # poi spostala al sicuro
+```
+
+Se il file sparisce o viene sostituito da un altro, il server si rifiuta di partire
+invece di crearne uno nuovo.
+
+## Come si usa
+
+- **Carica** (dal telefono): scegli foto, video o una cartella e premi *Invia al
+  server*. I file viaggiano a pezzi da 8 MiB: se la connessione cade, il caricamento
+  riprende da dove si era fermato, anche dopo aver chiuso la pagina (basta
+  riselezionare gli stessi file). Poi *Fai il backup*.
+- **Backup**: elenco dei backup; *Sfoglia* per navigare tra cartelle e scaricare un
+  file o una cartella intera in zip.
+- **Lavori**: lo stato di ogni backup. Se qualcosa non è stato incluso (file
+  troppo grande, caricamento non finito), il lavoro termina come *Completato con
+  esclusioni* ed elenca cosa manca e perché.
+- **Account**: password, autenticazione a due fattori (app tipo Aegis o Google
+  Authenticator, più 10 codici di recupero), sessioni aperte, token API.
+- **Utenti** (admin): crea, disattiva, reimposta password o 2FA, elimina.
+
+## Chi può leggere i backup
+
+Ogni utente ha un repository restic separato, cifrato con una password casuale.
+Il server tiene quella password cifrata con la master key, così può fare backup e
+ripristini senza chiederla all'utente. Di conseguenza **l'amministratore del
+server può tecnicamente leggere i backup**. Chi ruba solo il database, senza la
+master key, no.
 
 ## Usare l'API
 
@@ -27,35 +68,32 @@ Il contratto completo è in [`api/openapi.yaml`](api/openapi.yaml), servito anch
 su `/v1/openapi.yaml`.
 
 ```bash
-# Accedi: ottieni un token di sessione
-curl -s https://backup.example.com/v1/auth/login \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"tu@example.com","password":"..."}'
+# Accedi (con la 2FA attiva aggiungi "totp_code":"123456")
+TOKEN=$(curl -s https://backup.example.com/v1/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"tu@example.com","password":"..."}' | jq -r .token)
+H="Authorization: Bearer $TOKEN"
 
-# Crea un token API con nome, per script e agenti (il segreto si vede una volta sola)
-curl -s https://backup.example.com/v1/tokens -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"name":"portatile"}'
+# Carica un file e fanne il backup
+UP=$(curl -s https://backup.example.com/v1/uploads -H "$H" -H 'Content-Type: application/json' \
+  -d '{"device_name":"portatile"}' | jq -r .id)
+F=$(curl -s https://backup.example.com/v1/uploads/$UP/files -H "$H" -H 'Content-Type: application/json' \
+  -d "{\"path\":\"Documenti/foto.jpg\",\"size\":$(stat -c%s foto.jpg)}" | jq -r .id)
+curl -s -X PUT "https://backup.example.com/v1/uploads/$UP/files/$F?offset=0" -H "$H" \
+  -H 'Content-Type: application/octet-stream' --data-binary @foto.jpg
+JOB=$(curl -s -X POST https://backup.example.com/v1/uploads/$UP/commit -H "$H" | jq -r .id)
+curl -N https://backup.example.com/v1/jobs/$JOB/events -H "$H"   # segui il backup
 
-# Avvia un lavoro e seguilo in tempo reale
-curl -s https://backup.example.com/v1/jobs -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -H 'Idempotency-Key: prova-1' \
-  -d '{"kind":"diagnostics"}'
-curl -N https://backup.example.com/v1/jobs/$JOB_ID/events -H "Authorization: Bearer $TOKEN"
-```
-
-Creare altri utenti (solo amministratori):
-
-```bash
-curl -s https://backup.example.com/v1/users -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"giulia@example.com","password":"almeno 12 caratteri"}'
+# Elenca i backup e scarica un file
+curl -s https://backup.example.com/v1/snapshots -H "$H"
+curl -s -OJ "https://backup.example.com/v1/snapshots/<id>/download?path=/Documenti/foto.jpg" -H "$H"
 ```
 
 ### Lavori
 
 Ogni operazione lunga è un lavoro persistente in SQLite: sopravvive alla chiusura
 del browser, e se il server si ferma a metà il lavoro risulta `interrupted`, mai
-`running` per sempre.
+`running` per sempre. Un upload il cui backup fallisce torna aperto, pronto per
+un nuovo tentativo.
 
 | Stato | Significato |
 |---|---|
@@ -64,15 +102,27 @@ del browser, e se il server si ferma a metà il lavoro risulta `interrupted`, ma
 | `succeeded_with_exclusions` | Completato, ma alcune cose non sono state incluse: `result.exclusions` dice quali e perché |
 | `failed`, `canceled`, `interrupted` | Fallito, annullato, server fermato durante il lavoro |
 
+Tipi avviabili con `POST /v1/jobs`: `diagnostics` e `repo_maintenance` (verifica il
+repository e, con `prune: true`, libera lo spazio dei backup eliminati). La
+manutenzione non elimina mai backup da sola: con i caricamenti granulari ogni
+backup contiene file diversi, e una politica di conservazione automatica farebbe
+perdere dati.
+
 ## Configurazione
 
 | Variabile | Default | Descrizione |
 |---|---|---|
 | `WUB_PUBLIC_URL` | `http://localhost:8080` | URL pubblico; con `https` i cookie sono `Secure` e si invia HSTS |
 | `WUB_LISTEN` | `:8080` | Indirizzo di ascolto |
-| `WUB_DATA_DIR` | `/data` | Database e dati del server |
+| `WUB_DATA_DIR` | `/data` | Database, repository, file in arrivo |
+| `WUB_MASTER_KEY_FILE` | `$WUB_DATA_DIR/master.key` | Master key (vedi sopra) |
 | `WUB_RESTIC_BIN` | `restic` | Eseguibile restic |
 | `WUB_WORKERS` | `2` | Lavori eseguiti in parallelo |
+| `WUB_REQUIRE_MFA` | `false` | Se `true`, chi non ha la 2FA può solo attivarla |
+| `WUB_MAX_FILE_SIZE` | `50GiB` | File più grande accettato dal browser |
+| `WUB_STAGING_QUOTA` | `100GiB` | Spazio per utente per i file caricati e non ancora salvati |
+| `WUB_MIN_FREE_SPACE` | `2GiB` | Spazio libero da lasciare sul disco: oltre, gli upload sono rifiutati |
+| `WUB_UPLOAD_TTL` | `48h` | Dopo quanto un caricamento non confermato viene scartato |
 | `WUB_TRUST_PROXY_HEADERS` | `false` | Usa `X-Forwarded-For` per l'IP del client (solo dietro un proxy fidato) |
 | `WUB_SESSION_TTL` | `720h` | Durata delle sessioni |
 | `WUB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
@@ -80,25 +130,52 @@ del browser, e se il server si ferma a metà il lavoro risulta `interrupted`, ma
 ## Sicurezza
 
 - Password con Argon2id; token e sessioni salvati solo come hash SHA-256.
-- Dopo 5 accessi falliti, per IP o per account, il login risponde 429 per 15 minuti.
+- 2FA con TOTP (RFC 6238): ogni codice vale una volta sola; 10 codici di recupero
+  monouso, salvati come hash. Il segreto TOTP è cifrato con la master key.
+- Limite agli accessi falliti: 5 per IP in 15 minuti, e 50 per account da qualsiasi
+  IP, così uno sconosciuto non può bloccarti l'account con pochi tentativi.
+- Cambiare password chiude le altre sessioni; un utente disattivato non entra e i
+  suoi token smettono di funzionare.
 - Con il cookie di sessione, le richieste che modificano dati devono avere l'`Origin` del sito.
-- Ogni utente vede solo i propri lavori e token.
+- Ogni utente vede solo i propri lavori, upload, backup e token.
+- I file scaricati sono sempre allegati (`Content-Disposition: attachment`): un file
+  HTML in un backup non può eseguire codice nel sito. La webapp ha una CSP senza
+  script inline né risorse esterne.
 - Il container gira come utente non root, con filesystem in sola lettura e nessuna capability.
 
 ## Sviluppo
 
 ```bash
-go test -race ./...
-go run ./cmd/wub-server serve      # con WUB_DATA_DIR=./data
+go test -race ./...                 # i test con restic vero si saltano se restic non c'è
+go run ./cmd/wub-server serve       # con WUB_DATA_DIR=./data
+
+cd web
+npm install
+npm run gen:api                     # rigenera i tipi da api/openapi.yaml
+npm run dev                         # webapp su :5173, API verso :8080
+npm run build                       # build in web/dist, incorporata nel binario Go
 ```
 
+Struttura del backend (dettagli in `CLAUDE.md`):
+
+| Pacchetto | Ruolo |
+|---|---|
+| `internal/domain` | Entità ed errori del dominio, senza dipendenze |
+| `internal/service` | Logica applicativa; dipende solo da interfacce |
+| `internal/store` | SQLite: implementa le interfacce dei service |
+| `internal/httpapi` | Controller HTTP sottili, uno per risorsa |
+| `internal/jobs` | Motore dei lavori persistenti |
+| `internal/restic`, `internal/vault`, `internal/auth` | Adapter: restic, master key, crittografia |
+| `cmd/wub-server` | Avvio: collega tutti i pezzi |
+
 Ogni endpoint deve comparire in `api/openapi.yaml`: `TestRoutesMatchContract`
-fallisce se codice e contratto divergono.
+fallisce se codice e contratto divergono, e la CI fallisce se i tipi della webapp
+non sono rigenerati.
 
 ## Piano
 
 1. **Server e API**: account, token, lavori persistenti, Docker. *Fatto.*
-2. Upload granulare dal browser del telefono, archiviazione restic per utente, ripristino scaricando i file.
+2. **Upload granulare dal browser**, repository restic per utente, ripristino scaricando i file, 2FA, webapp. *Fatto.*
 3. Agente desktop: associazione all'account e backup Android via MTP.
 4. Agente: backup completo cifrato di iPhone/iPad e prova di ripristino.
 5. iCloud Foto, Google Takeout e storage remoto (S3, SFTP, rclone).

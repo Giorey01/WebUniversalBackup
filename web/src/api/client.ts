@@ -1,0 +1,65 @@
+// Typed API client. Types come from api/openapi.yaml (npm run gen:api), so the web
+// app breaks at build time when the contract changes.
+import createClient from "openapi-fetch";
+import type { components, paths } from "./schema";
+
+export type User = components["schemas"]["User"];
+export type Job = components["schemas"]["Job"];
+export type Upload = components["schemas"]["Upload"];
+export type UploadFile = components["schemas"]["UploadFile"];
+export type Snapshot = components["schemas"]["Snapshot"];
+export type Entry = components["schemas"]["Entry"];
+export type Session = components["schemas"]["Session"];
+export type APIToken = components["schemas"]["APIToken"];
+
+// The browser sends the session cookie; the server checks the Origin header.
+export const api = createClient<paths>({ baseUrl: "", credentials: "same-origin" });
+
+/** An error answered by the API, with its stable code. */
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+// Italian text for the codes a user can meet; others show the API's English message.
+const messages: Record<string, string> = {
+  invalid_credentials: "Email o password errate.",
+  too_many_attempts: "Troppi tentativi falliti. Riprova tra qualche minuto.",
+  account_disabled: "Questo account è disattivato. Chiedi all'amministratore.",
+  mfa_required: "Inserisci il codice dell'app di autenticazione.",
+  invalid_mfa_code: "Codice errato o già usato.",
+  weak_password: "La password deve avere almeno 12 caratteri.",
+  email_taken: "Esiste già un utente con questa email.",
+  self_lockout: "Non puoi farlo sul tuo stesso account.",
+  insufficient_storage: "Il server ha quasi finito lo spazio. Riprova più tardi.",
+  mfa_enrollment_required: "Questo server richiede l'autenticazione a due fattori: attivala nella pagina Account.",
+  unauthorized: "Sessione scaduta: accedi di nuovo.",
+};
+
+export function errorText(e: unknown): string {
+  if (e instanceof ApiError) return messages[e.code] ?? e.message;
+  if (e instanceof Error) return e.message;
+  return String(e);
+}
+
+type Result<T> = { data?: T; error?: unknown; response: Response };
+
+/** Returns the data of an API call or throws ApiError. */
+export async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
+  const { data, error, response } = await call;
+  if (!response.ok) {
+    const body = error as { error?: { code?: string; message?: string } } | undefined;
+    const code = body?.error?.code ?? "http_" + response.status;
+    const err = new ApiError(response.status, code, body?.error?.message ?? response.statusText);
+    if (response.status === 401 && code !== "mfa_required" && code !== "invalid_mfa_code" && code !== "invalid_credentials") {
+      window.dispatchEvent(new CustomEvent("wub:signed-out"));
+    }
+    throw err;
+  }
+  return data as T;
+}

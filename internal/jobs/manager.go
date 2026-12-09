@@ -11,8 +11,21 @@ import (
 	"sync"
 	"time"
 
-	"github.com/giorey01/webuniversalbackup/internal/store"
+	"github.com/giorey01/webuniversalbackup/internal/domain"
 )
+
+// Store is the persistence the job engine needs. internal/store implements it.
+type Store interface {
+	CreateJob(ctx context.Context, userID, kind string, params json.RawMessage, idempotencyKey string) (domain.Job, bool, error)
+	GetJob(ctx context.Context, id string) (domain.Job, error)
+	GetUserJob(ctx context.Context, userID, id string) (domain.Job, error)
+	ListUserJobs(ctx context.Context, userID string, limit int, before string) ([]domain.Job, error)
+	ClaimNextJob(ctx context.Context) (domain.Job, error)
+	UpdateJobProgress(ctx context.Context, id string, progress json.RawMessage) error
+	FinishJob(ctx context.Context, id, status string, result json.RawMessage, errMsg string) error
+	RequestCancel(ctx context.Context, userID, id string) (string, error)
+	MarkInterrupted(ctx context.Context) (int64, error)
+}
 
 // Outcome is what a handler returns when it finishes without error.
 type Outcome struct {
@@ -23,10 +36,7 @@ type Outcome struct {
 	Exclusions []Exclusion
 }
 
-type Exclusion struct {
-	Item   string `json:"item"`
-	Reason string `json:"reason"`
-}
+type Exclusion = domain.Exclusion
 
 // Progress is reported by handlers while they run.
 type Progress struct {
@@ -41,7 +51,7 @@ type Progress struct {
 
 // Run is passed to a handler. Report must not be called after the handler returns.
 type Run struct {
-	Job    store.Job
+	Job    domain.Job
 	Report func(Progress)
 }
 
@@ -60,10 +70,11 @@ var ErrInvalidParams = errors.New("invalid params")
 var ErrUnknownKind = errors.New("unknown job kind")
 
 type Manager struct {
-	store    *store.Store
+	store    Store
 	log      *slog.Logger
 	workers  int
 	handlers map[string]Handler
+	internal map[string]bool
 	broker   *Broker
 	wake     chan struct{}
 
@@ -71,7 +82,7 @@ type Manager struct {
 	running map[string]context.CancelFunc
 }
 
-func NewManager(st *store.Store, log *slog.Logger, workers int) *Manager {
+func NewManager(st Store, log *slog.Logger, workers int) *Manager {
 	if workers < 1 {
 		workers = 1
 	}
@@ -80,39 +91,46 @@ func NewManager(st *store.Store, log *slog.Logger, workers int) *Manager {
 		log:      log,
 		workers:  workers,
 		handlers: map[string]Handler{},
+		internal: map[string]bool{},
 		broker:   NewBroker(),
 		wake:     make(chan struct{}, 1),
 		running:  map[string]context.CancelFunc{},
 	}
 }
 
+// Register adds a kind that clients may start with POST /v1/jobs.
 func (m *Manager) Register(kind string, h Handler) { m.handlers[kind] = h }
 
-func (m *Manager) Kinds() []string {
-	out := make([]string, 0, len(m.handlers))
-	for k := range m.handlers {
-		out = append(out, k)
-	}
-	return out
+// RegisterInternal adds a kind that only services start, through CreateInternal
+// (for example the backup of a committed upload).
+func (m *Manager) RegisterInternal(kind string, h Handler) {
+	m.handlers[kind] = h
+	m.internal[kind] = true
 }
 
-func (m *Manager) Broker() *Broker { return m.broker }
+// Create validates and enqueues a job a client asked for. Internal kinds are refused.
+func (m *Manager) Create(ctx context.Context, userID, kind string, params json.RawMessage, idempotencyKey string) (domain.Job, bool, error) {
+	if m.internal[kind] {
+		return domain.Job{}, false, ErrUnknownKind
+	}
+	return m.CreateInternal(ctx, userID, kind, params, idempotencyKey)
+}
 
-// Create validates and enqueues a job.
-func (m *Manager) Create(ctx context.Context, userID, kind string, params json.RawMessage, idempotencyKey string) (store.Job, bool, error) {
+// CreateInternal validates and enqueues a job of any registered kind.
+func (m *Manager) CreateInternal(ctx context.Context, userID, kind string, params json.RawMessage, idempotencyKey string) (domain.Job, bool, error) {
 	h, ok := m.handlers[kind]
 	if !ok {
-		return store.Job{}, false, ErrUnknownKind
+		return domain.Job{}, false, ErrUnknownKind
 	}
 	if len(params) == 0 {
 		params = json.RawMessage(`{}`)
 	}
 	if err := h.ValidateParams(params); err != nil {
-		return store.Job{}, false, fmt.Errorf("%w: %v", ErrInvalidParams, err)
+		return domain.Job{}, false, fmt.Errorf("%w: %v", ErrInvalidParams, err)
 	}
 	job, created, err := m.store.CreateJob(ctx, userID, kind, params, idempotencyKey)
 	if err != nil {
-		return store.Job{}, false, err
+		return domain.Job{}, false, err
 	}
 	if created {
 		m.broker.Publish(job)
@@ -121,13 +139,26 @@ func (m *Manager) Create(ctx context.Context, userID, kind string, params json.R
 	return job, created, nil
 }
 
+// Get returns one of a user's jobs.
+func (m *Manager) Get(ctx context.Context, userID, id string) (domain.Job, error) {
+	return m.store.GetUserJob(ctx, userID, id)
+}
+
+// List returns a user's jobs, newest first; before is an optional job id cursor.
+func (m *Manager) List(ctx context.Context, userID string, limit int, before string) ([]domain.Job, error) {
+	return m.store.ListUserJobs(ctx, userID, limit, before)
+}
+
+// Subscribe follows updates of one job. Close the subscription when done.
+func (m *Manager) Subscribe(jobID string) *Subscription { return m.broker.Subscribe(jobID) }
+
 // Cancel requests cancellation of a user's job.
-func (m *Manager) Cancel(ctx context.Context, userID, id string) (store.Job, error) {
+func (m *Manager) Cancel(ctx context.Context, userID, id string) (domain.Job, error) {
 	status, err := m.store.RequestCancel(ctx, userID, id)
 	if err != nil {
-		return store.Job{}, err
+		return domain.Job{}, err
 	}
-	if status == store.StatusCanceling {
+	if status == domain.JobCanceling {
 		m.mu.Lock()
 		if cancel, ok := m.running[id]; ok {
 			cancel()
@@ -177,7 +208,7 @@ func (m *Manager) workerLoop(ctx context.Context) {
 		// Drain the queue before sleeping.
 		for ctx.Err() == nil {
 			job, err := m.store.ClaimNextJob(ctx)
-			if errors.Is(err, store.ErrNotFound) {
+			if errors.Is(err, domain.ErrNotFound) {
 				break
 			}
 			if err != nil {
@@ -197,13 +228,13 @@ func (m *Manager) workerLoop(ctx context.Context) {
 	}
 }
 
-func (m *Manager) runJob(parent context.Context, job store.Job) {
+func (m *Manager) runJob(parent context.Context, job domain.Job) {
 	log := m.log.With("job_id", job.ID, "kind", job.Kind)
 	m.broker.Publish(job)
 
 	h, ok := m.handlers[job.Kind]
 	if !ok {
-		m.finish(job.ID, store.StatusFailed, nil, "no handler for this job kind")
+		m.finish(job.ID, domain.JobFailed, nil, "no handler for this job kind")
 		return
 	}
 
@@ -219,7 +250,7 @@ func (m *Manager) runJob(parent context.Context, job store.Job) {
 	}()
 
 	// A cancel may have arrived between claim and registration.
-	if cur, err := m.store.GetJob(ctx, job.ID); err == nil && cur.Status == store.StatusCanceling {
+	if cur, err := m.store.GetJob(ctx, job.ID); err == nil && cur.Status == domain.JobCanceling {
 		cancel()
 	}
 
@@ -241,7 +272,7 @@ func (m *Manager) runJob(parent context.Context, job store.Job) {
 		}
 		job.Progress = raw
 		if ctx.Err() != nil {
-			job.Status = store.StatusCanceling
+			job.Status = domain.JobCanceling
 		}
 		job.UpdatedAt = time.Now().UTC()
 		m.broker.Publish(job)
@@ -257,23 +288,23 @@ func (m *Manager) runJob(parent context.Context, job store.Job) {
 	switch {
 	case err != nil && parent.Err() != nil:
 		// Shutting down. If this write fails too, MarkInterrupted catches it on next start.
-		m.finish(job.ID, store.StatusInterrupted, nil, "the server stopped while this job was running")
+		m.finish(job.ID, domain.JobInterrupted, nil, "the server stopped while this job was running")
 		log.Warn("job interrupted by shutdown")
 	case err != nil && ctx.Err() != nil:
-		m.finish(job.ID, store.StatusCanceled, nil, "")
+		m.finish(job.ID, domain.JobCanceled, nil, "")
 		log.Info("job canceled")
 	case err != nil:
-		m.finish(job.ID, store.StatusFailed, nil, err.Error())
+		m.finish(job.ID, domain.JobFailed, nil, err.Error())
 		log.Warn("job failed", "err", err)
 	default:
-		status := store.StatusSucceeded
+		status := domain.JobSucceeded
 		result := map[string]any{}
 		if outcome.Result != nil {
 			raw, _ := json.Marshal(outcome.Result)
 			_ = json.Unmarshal(raw, &result)
 		}
 		if len(outcome.Exclusions) > 0 {
-			status = store.StatusSucceededWithExclusions
+			status = domain.JobSucceededWithExclusions
 			result["exclusions"] = outcome.Exclusions
 		}
 		raw, _ := json.Marshal(result)
