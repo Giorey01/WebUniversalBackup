@@ -244,6 +244,8 @@ non sono rigenerati.
 1. **Server e API**: account, token, lavori persistenti, Docker. *Fatto.*
 2. **Upload granulare dal browser**, repository restic per utente, ripristino scaricando i file, 2FA, webapp,
    copia semplice con checksum e simulazioni. *Fatto.*
-3. Android dal server via debug wireless (stessa rete di casa) e agente desktop per USB.
+3. Rilevamento Android (Wi-Fi di casa, cavo dal browser, agente desktop). *Fatto.*
+   Prossimo: backup smart che legge da solo le cartelle del telefono, vedi
+   [docs/roadmap.md](docs/roadmap.md).
 4. Agente: backup completo cifrato di iPhone/iPad e prova di ripristino.
 5. iCloud Foto letto dal server, Google Takeout e storage remoto (S3, SFTP, rclone).
