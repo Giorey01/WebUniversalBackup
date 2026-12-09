@@ -38,6 +38,10 @@ and the desktop agent are only clients of it.
 - Web app (`web/`, Vue 3 + TS + Vite): `npm run gen:api` after every change to
   `api/openapi.yaml` (CI runs `npm run check:api`), `npm run build` before `go build`
   to embed it. UI text is Italian.
+- Vue code follows the `vue-best-practices` skill (`.claude/skills`): `<script setup lang="ts">`,
+  `shallowRef` for primitives, derived state in `computed`, composables return read-only
+  state, component-specific CSS in `<style scoped>`. The CSP forbids inline styles:
+  use classes or `:style` bindings, never a static `style="..."` attribute.
 - Image: `docker build -t webuniversalbackup:dev .` (needs BuildKit/buildx)
   In the cloud sandbox add: `--network host --build-arg HTTPS_PROXY="$HTTPS_PROXY"
   --secret id=extra_ca,src=/root/.ccr/ca-bundle.crt --build-arg REGISTRY=mirror.gcr.io/`
