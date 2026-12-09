@@ -145,6 +145,7 @@ paths:
       responses:
         "204": { description: Signed out }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /v1/me:
     get:
@@ -179,7 +180,7 @@ paths:
         "204": { description: Changed }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/Error" }
 
   /v1/me/totp:
@@ -226,7 +227,7 @@ paths:
                   secret: { type: string, description: Base32. }
                   otpauth_url: { type: string }
         "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
     delete:
@@ -247,7 +248,7 @@ paths:
       responses:
         "204": { description: Turned off }
         "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
 
@@ -281,6 +282,7 @@ paths:
                     items: { type: string }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Error" }
 
   /v1/me/sessions:
@@ -310,6 +312,7 @@ paths:
       responses:
         "204": { description: Ended }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/tokens:
@@ -329,6 +332,7 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/APIToken" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: createToken
       summary: Create an API token
@@ -346,6 +350,7 @@ paths:
               schema: { $ref: "#/components/schemas/CreatedToken" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /v1/tokens/{id}:
     delete:
@@ -356,6 +361,7 @@ paths:
       responses:
         "204": { description: Revoked }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/users:
@@ -375,7 +381,7 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/User" }
         "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: createUser
       summary: Create a user (admins only)
@@ -392,7 +398,7 @@ paths:
               schema: { $ref: "#/components/schemas/User" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Error" }
 
   /v1/users/{id}:
@@ -418,7 +424,7 @@ paths:
               schema: { $ref: "#/components/schemas/User" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
     delete:
@@ -429,7 +435,7 @@ paths:
       responses:
         "204": { description: Deleted }
         "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
@@ -450,6 +456,7 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/Upload" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: createUpload
       summary: Open an upload
@@ -488,6 +495,7 @@ paths:
               schema: { $ref: "#/components/schemas/Upload" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /v1/uploads/{id}:
     get:
@@ -502,6 +510,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Upload" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
     delete:
       operationId: abortUpload
@@ -511,6 +520,7 @@ paths:
       responses:
         "204": { description: Discarded }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
@@ -547,6 +557,7 @@ paths:
               schema: { $ref: "#/components/schemas/UploadFile" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
         "409":
           description: The path is taken (`path_conflict`) or the upload is closed (`upload_closed`).
@@ -591,6 +602,7 @@ paths:
               schema: { $ref: "#/components/schemas/UploadFile" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
@@ -627,6 +639,7 @@ paths:
               schema: { $ref: "#/components/schemas/Job" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
@@ -650,6 +663,7 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/Device" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /v1/devices/{id}:
     patch:
@@ -672,6 +686,7 @@ paths:
         "204": { description: Updated }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/storage:
@@ -695,6 +710,7 @@ paths:
                     description: Plain copies only.
                     items: { $ref: "#/components/schemas/CategoryStat" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /v1/library/{device}/files:
     get:
@@ -730,6 +746,7 @@ paths:
                   total: { type: integer }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/library/{device}/archive:
@@ -767,6 +784,7 @@ paths:
               schema: { type: string, format: binary }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/library:
@@ -786,6 +804,7 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/LibraryDevice" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /v1/library/{device}/plan:
     post:
@@ -843,6 +862,7 @@ paths:
                       bytes_to_send: { type: integer }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "413": { $ref: "#/components/responses/Error" }
 
   /v1/library/{device}/tree:
@@ -870,6 +890,7 @@ paths:
                     items: { $ref: "#/components/schemas/Entry" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/library/{device}/download:
@@ -893,6 +914,7 @@ paths:
         "206": { description: Part of the file, for a Range request }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/snapshots:
@@ -912,6 +934,7 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/Snapshot" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /v1/snapshots/{id}:
     delete:
@@ -924,6 +947,7 @@ paths:
       responses:
         "204": { description: Deleted }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/snapshots/{id}/tree:
@@ -951,6 +975,7 @@ paths:
                     items: { $ref: "#/components/schemas/Entry" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/snapshots/{id}/download:
@@ -977,6 +1002,7 @@ paths:
               schema: { type: string, format: binary }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/jobs:
@@ -1008,6 +1034,7 @@ paths:
                     description: Pass as `before` to get the next page. Absent on the last page.
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: createJob
       summary: Start a job
@@ -1039,6 +1066,7 @@ paths:
               schema: { $ref: "#/components/schemas/Job" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
 
   /v1/jobs/{id}:
     get:
@@ -1053,6 +1081,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Job" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/jobs/{id}/cancel:
@@ -1071,6 +1100,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Job" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
   /v1/jobs/{id}/events:
@@ -1090,6 +1120,7 @@ paths:
             text/event-stream:
               schema: { type: string }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
 components:
@@ -1118,6 +1149,20 @@ components:
   responses:
     Error:
       description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+    Forbidden:
+      description: |
+        Refused. `error.code` says why:
+        - `mfa_enrollment_required`: the server requires two-factor authentication
+          and the user has not turned it on; only the operations under `/v1/me`,
+          `GET /v1/me` and `POST /v1/auth/logout` stay open, so the user can set it up.
+        - `bad_origin`: a request that changes something, authenticated by the
+          session cookie, did not come from the server's own pages.
+        - `forbidden`: only administrators can do this.
+        Some operations add their own codes, listed in their description.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1380,6 +1425,89 @@ components:
         bytes_done: { type: integer }
         bytes_total: { type: integer }
 
+    Exclusion:
+      type: object
+      required: [item, reason]
+      properties:
+        item: { type: string }
+        reason: { type: string }
+
+    UploadBackupResult:
+      type: object
+      description: |
+        Result of `upload_backup`. Plain storage reports `files_new`,
+        `files_changed`, `files_unmodified`, `bytes_stored` and `items`; encrypted
+        backups report `files`, `bytes`, `data_added` and `snapshot_id` (a dry run
+        also the `files_*` counts). `recovered` marks a backup found already made
+        after a restart.
+      properties:
+        mode: { type: string, enum: [encrypted, plain] }
+        device: { type: string }
+        upload_id: { type: string }
+        dry_run: { type: boolean }
+        recovered: { type: boolean }
+        snapshot_id: { type: string }
+        files: { type: integer }
+        bytes: { type: integer }
+        data_added: { type: integer }
+        files_new: { type: integer }
+        files_changed: { type: integer }
+        files_unmodified: { type: integer }
+        bytes_stored: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            required: [path, action]
+            properties:
+              path: { type: string }
+              action: { type: string, enum: [new, changed, unchanged] }
+        exclusions:
+          type: array
+          items: { $ref: "#/components/schemas/Exclusion" }
+
+    LibraryVerifyResult:
+      type: object
+      description: "Result of `library_verify`: files read again and files whose checksum matched."
+      properties:
+        checked: { type: integer }
+        ok: { type: integer }
+        exclusions:
+          type: array
+          items: { $ref: "#/components/schemas/Exclusion" }
+
+    RepoMaintenanceResult:
+      type: object
+      description: |
+        Result of `repo_maintenance`. `checked` is false, with `message`, when
+        there is no repository yet; `read_data_percent` is the share of the data
+        read back during the check.
+      properties:
+        checked: { type: boolean }
+        pruned: { type: boolean }
+        read_data_percent: { type: integer }
+        message: { type: string }
+        exclusions:
+          type: array
+          items: { $ref: "#/components/schemas/Exclusion" }
+
+    DiagnosticsResult:
+      type: object
+      description: "Result of `diagnostics`: one entry per check; failed checks are also exclusions."
+      properties:
+        checks:
+          type: array
+          items:
+            type: object
+            required: [name, ok, detail]
+            properties:
+              name: { type: string }
+              ok: { type: boolean }
+              detail: { type: string }
+        exclusions:
+          type: array
+          items: { $ref: "#/components/schemas/Exclusion" }
+
     Job:
       type: object
       required: [id, kind, status, params, progress, created_at, updated_at]
@@ -1390,11 +1518,18 @@ components:
         params: { type: object, additionalProperties: true }
         progress: { $ref: "#/components/schemas/Progress" }
         result:
-          type: object
-          additionalProperties: true
           description: |
-            Present when the job succeeded. `exclusions` lists what was not included,
-            as objects with `item` and `reason`.
+            Present when the job succeeded. Its shape depends on `kind`:
+            `upload_backup` → UploadBackupResult, `library_verify` → LibraryVerifyResult,
+            `repo_maintenance` → RepoMaintenanceResult, `diagnostics` → DiagnosticsResult.
+            Every field may be missing in results of jobs that ran on older versions.
+            `exclusions` lists what was not included; it makes the status
+            `succeeded_with_exclusions`.
+          anyOf:
+            - $ref: "#/components/schemas/UploadBackupResult"
+            - $ref: "#/components/schemas/LibraryVerifyResult"
+            - $ref: "#/components/schemas/RepoMaintenanceResult"
+            - $ref: "#/components/schemas/DiagnosticsResult"
         error:
           type: string
           description: Present when the job failed or was interrupted.

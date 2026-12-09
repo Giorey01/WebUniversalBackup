@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, shallowRef } from "vue";
-import { api, unwrap, errorText, type Job } from "../api/client";
+import { api, unwrap, errorText } from "../api/client";
 import { useJobs } from "../lib/jobs";
 import { overview } from "../lib/overview";
-import { activeStatuses, bytes, kindLabel, logTime, statusLabel } from "../lib/format";
+import { activeStatuses, bytes, logTime, statusLabel } from "../lib/format";
+import { exclusionsOf, isDryRun, jobBytes, jobTitle, resultSummary, type JobLike } from "../lib/jobResult";
 import ActiveJobCard from "../components/ActiveJobCard.vue";
 import Icon from "../components/Icon.vue";
 
@@ -22,37 +23,35 @@ const filters: { id: Filter; label: string }[] = [
   { id: "warn", label: "Avvisi" },
 ];
 
-function toneOf(j: Job): Tone {
+function toneOf(j: JobLike): Tone {
   if (j.status === "succeeded") return "ok";
   if (j.status === "succeeded_with_exclusions") return "warn";
   if (["failed", "canceled", "interrupted"].includes(j.status)) return "error";
   return activeStatuses.includes(j.status) ? "live" : "muted";
 }
 
-function describe(j: Job, r: Record<string, any>, dry: boolean): string {
-  const what = j.kind === "upload_backup" ? (dry ? "Simulazione di backup" : "Backup") : kindLabel[j.kind] ?? j.kind;
-  if (r.files_new !== undefined) return `${what}: ${r.files_new} nuovi, ${r.files_changed} modificati, ${r.files_unmodified} invariati`;
-  if (r.checked !== undefined) return `${what}: ${r.ok} file su ${r.checked} integri`;
-  if (r.files !== undefined) return `${what} cifrato: ${r.files} file`;
+function describe(j: JobLike): string {
+  const what = jobTitle(j);
+  const summary = resultSummary(j);
+  if (summary) return `${what}: ${summary}`;
   return activeStatuses.includes(j.status) ? `${what} in corso` : what;
 }
 
 // One row per job, with everything the table shows already derived.
 const rows = computed(() =>
   jobs.value.map((j) => {
-    const r = (j.result ?? {}) as Record<string, any>;
-    const p = (j.params ?? {}) as Record<string, any>;
-    const dry = !!p.dry_run;
-    const size: number = r.bytes ?? r.bytes_total ?? j.progress?.bytes_total ?? 0;
+    const p = (j.params ?? {}) as Record<string, unknown>;
+    const dry = isDryRun(j);
+    const size = jobBytes(j);
     return {
       id: j.id,
       time: logTime(j.created_at),
-      source: (p.device as string | undefined) ?? "Server",
-      fromDevice: !!p.device,
-      text: describe(j, r, dry),
+      source: typeof p.device === "string" ? p.device : "Server",
+      fromDevice: typeof p.device === "string",
+      text: describe(j),
       dry,
       error: j.error,
-      exclusions: (r.exclusions ?? []) as { item: string; reason: string }[],
+      exclusions: exclusionsOf(j),
       size,
       sizeText: size ? bytes(size) : "—",
       tone: toneOf(j),

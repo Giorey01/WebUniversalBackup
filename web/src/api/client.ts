@@ -51,6 +51,8 @@ const messages: Record<string, string> = {
   self_lockout: "Non puoi farlo sul tuo stesso account.",
   insufficient_storage: "Il server ha quasi finito lo spazio. Riprova più tardi.",
   mfa_enrollment_required: "Questo server richiede l'autenticazione a due fattori: attivala nella pagina Account.",
+  bad_origin: "Richiesta rifiutata perché non arriva da questa pagina del server: ricarica la pagina e riprova.",
+  forbidden: "Solo gli amministratori possono farlo.",
   unauthorized: "Sessione scaduta: accedi di nuovo.",
 };
 
@@ -71,6 +73,9 @@ export async function unwrap<T>(call: Promise<Result<T>>): Promise<T> {
     const err = new ApiError(response.status, code, body?.error?.message ?? response.statusText);
     if (response.status === 401 && code !== "mfa_required" && code !== "invalid_mfa_code" && code !== "invalid_credentials") {
       window.dispatchEvent(new CustomEvent("wub:signed-out"));
+    }
+    if (response.status === 403 && code === "mfa_enrollment_required") {
+      window.dispatchEvent(new CustomEvent("wub:mfa-required"));
     }
     throw err;
   }

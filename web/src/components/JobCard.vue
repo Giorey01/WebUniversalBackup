@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { Job } from "../api/client";
 import { bytes, dateTime, kindLabel, statusLabel } from "../lib/format";
+import { exclusionsOf, isDryRun, resultSummary, type JobLike } from "../lib/jobResult";
 import Icon from "./Icon.vue";
 import ProgressBar from "./ProgressBar.vue";
 
-const props = defineProps<{ job: Job }>();
-const result = computed(() => (props.job.result ?? {}) as Record<string, any>);
-const exclusions = computed(() => (result.value.exclusions ?? []) as { item: string; reason: string }[]);
+const props = defineProps<{ job: JobLike }>();
+const summary = computed(() => resultSummary(props.job));
+const dryRun = computed(() => isDryRun(props.job));
+const exclusions = computed(() => exclusionsOf(props.job));
 const tone = computed(() =>
   props.job.status === "succeeded" ? "ok"
   : props.job.status === "succeeded_with_exclusions" ? "warn"
@@ -33,14 +34,8 @@ const p = computed(() => props.job.progress ?? {});
         <span v-if="p.bytes_total"> · {{ bytes(p.bytes_done ?? 0) }} di {{ bytes(p.bytes_total) }}</span>
       </p>
     </template>
-    <p v-if="result.dry_run"><span class="badge muted">Simulazione: nulla è stato salvato</span></p>
-    <p v-if="result.files_new !== undefined" class="muted">
-      {{ result.files_new }} nuovi · {{ result.files_changed }} modificati · {{ result.files_unmodified }} invariati
-    </p>
-    <p v-if="result.checked !== undefined" class="muted">{{ result.ok }} file su {{ result.checked }} integri</p>
-    <p v-if="result.files !== undefined" class="muted">
-      {{ result.files }} file, {{ bytes(result.bytes ?? 0) }} · nuovi dati salvati: {{ bytes(result.data_added ?? 0) }}
-    </p>
+    <p v-if="dryRun"><span class="badge muted">Simulazione: nulla è stato salvato</span></p>
+    <p v-if="summary" class="muted job-summary">{{ summary }}</p>
     <p v-if="job.error" class="error">{{ job.error }}</p>
     <details v-if="exclusions.length" open class="exclusions">
       <summary class="warn">{{ exclusions.length }} elementi non inclusi nel backup</summary>

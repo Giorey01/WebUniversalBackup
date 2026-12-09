@@ -1,18 +1,28 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
-import { api } from "./api/client";
-import { session } from "./lib/session";
+import { session, signOut } from "./lib/session";
 import { overview, refreshOverview } from "./lib/overview";
 import { bytes } from "./lib/format";
 import Icon from "./components/Icon.vue";
 
 const router = useRouter();
 
+const logoutError = shallowRef("");
+const loggingOut = shallowRef(false);
+
+// Signed out only when the server confirms; otherwise say why and keep the session.
 async function logout() {
-  await api.POST("/v1/auth/logout");
-  session.user = null;
-  router.push("/accedi");
+  if (loggingOut.value) return;
+  loggingOut.value = true;
+  logoutError.value = "";
+  try {
+    const failed = await signOut();
+    if (failed) logoutError.value = failed;
+    else router.push("/accedi");
+  } finally {
+    loggingOut.value = false;
+  }
 }
 
 // Space on the backup disk, shown at the bottom of the sidebar.
@@ -44,7 +54,7 @@ watch(
             <span class="brand-sub">Backup Famiglia <span class="pill-mono">WUB</span></span>
           </span>
         </RouterLink>
-        <button class="outline logout-top" @click="logout"><Icon name="logout" :size="16" />Esci</button>
+        <button class="outline logout-top" :disabled="loggingOut" @click="logout"><Icon name="logout" :size="16" />Esci</button>
       </div>
       <nav class="nav" aria-label="Navigazione principale">
         <RouterLink to="/" class="home" exact-active-class="exact-active"><Icon name="dashboard" />Panoramica</RouterLink>
@@ -56,8 +66,9 @@ watch(
       <div class="nav-foot">
         <RouterLink to="/account"><Icon name="user" />{{ session.user.email }}</RouterLink>
         <RouterLink v-if="session.user.is_admin" to="/utenti"><Icon name="users" />Utenti</RouterLink>
-        <button @click="logout"><Icon name="logout" />Esci</button>
+        <button :disabled="loggingOut" @click="logout"><Icon name="logout" />Esci</button>
       </div>
+      <p v-if="logoutError" class="error body-sm logout-error" role="alert">{{ logoutError }}</p>
       <div v-if="disk" class="storage-mini">
         <div class="kv"><span class="label-md strong">Spazio Totale</span><span class="mono-md accent">{{ disk.pct }}%</span></div>
         <div class="bar thin"><span :style="{ width: disk.pct + '%' }" /></div>
@@ -65,7 +76,20 @@ watch(
       </div>
     </aside>
     <main class="content">
+      <div v-if="session.mfaRequired" class="panel mfa-banner" role="alert">
+        <p>Questo server richiede l'autenticazione a due fattori. Finché non la attivi puoi usare solo la pagina Account.</p>
+        <RouterLink to="/account" class="button small">Configura autenticazione a due fattori</RouterLink>
+      </div>
       <RouterView />
     </main>
   </div>
 </template>
+
+<style scoped>
+.mfa-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gap-md);
+  margin-bottom: var(--gap-md); background: var(--warning-container); color: var(--warning); border-color: transparent;
+}
+.mfa-banner p { margin: 0; }
+.logout-error { margin: var(--gap-sm) 0 0; }
+</style>

@@ -35,6 +35,7 @@ and the desktop agent are only clients of it.
 ## Commands
 
 - Test: `go test -race ./...` (integration tests need `restic` on PATH, else they skip)
+- Web tests: `npm test` in `web/` (Vitest + jsdom; `src/test/fakeApi.ts` fakes the API)
 - Web app (`web/`, Vue 3 + TS + Vite): `npm run gen:api` after every change to
   `api/openapi.yaml` (CI runs `npm run check:api`), `npm run build` before `go build`
   to embed it. UI text is Italian.

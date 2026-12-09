@@ -53,7 +53,7 @@ export function useJobs(options: { limit?: number } = {}) {
   const refresh = () => fetchPage();
   const loadOlder = () => (next.value ? fetchPage(next.value) : Promise.resolve());
 
-  async function cancel(j: Job) {
+  async function cancel(j: { id: string }) {
     try {
       await unwrap(api.POST("/v1/jobs/{id}/cancel", { params: { path: { id: j.id } } }));
       await refresh();

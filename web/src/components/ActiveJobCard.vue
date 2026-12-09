@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { Job } from "../api/client";
+import type { JobLike } from "../lib/jobResult";
 import { bytes, duration, kindLabel, phaseLabel, relativeDay, statusLabel } from "../lib/format";
 import Icon from "./Icon.vue";
 
-const { job, last = null, speed, detailed = false } = defineProps<{ job: Job | null; last?: Job | null; speed: number; detailed?: boolean }>();
-defineEmits<{ cancel: [job: Job] }>();
+const { job, last = null, speed, detailed = false } = defineProps<{ job: JobLike | null; last?: JobLike | null; speed: number; detailed?: boolean }>();
+defineEmits<{ cancel: [job: JobLike] }>();
 
 const p = computed(() => job?.progress ?? {});
 const params = computed(() => (job?.params ?? {}) as Record<string, any>);

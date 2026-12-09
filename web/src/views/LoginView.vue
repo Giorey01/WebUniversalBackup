@@ -2,7 +2,7 @@
 import { onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api, unwrap, errorText, ApiError } from "../api/client";
-import { session } from "../lib/session";
+import { setUser } from "../lib/session";
 
 const route = useRoute();
 const router = useRouter();
@@ -34,7 +34,7 @@ async function createAdmin() {
   busy.value = true;
   try {
     const res = await unwrap(api.POST("/v1/setup", { body: { email: email.value, password: password.value } }));
-    session.user = res.user;
+    setUser(res.user);
     router.replace("/");
   } catch (e) {
     if (e instanceof ApiError && e.code === "already_set_up") setup.value = false;
@@ -57,7 +57,7 @@ async function submit() {
       else body.totp_code = code.value;
     }
     const res = await unwrap(api.POST("/v1/auth/login", { body }));
-    session.user = res.user;
+    setUser(res.user);
     router.replace((route.query.next as string) || "/");
   } catch (e) {
     if (e instanceof ApiError && e.code === "mfa_required") {

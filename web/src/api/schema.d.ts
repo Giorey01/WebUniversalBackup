@@ -950,6 +950,66 @@ export interface components {
             bytes_done?: number;
             bytes_total?: number;
         };
+        Exclusion: {
+            item: string;
+            reason: string;
+        };
+        /**
+         * @description Result of `upload_backup`. Plain storage reports `files_new`,
+         *     `files_changed`, `files_unmodified`, `bytes_stored` and `items`; encrypted
+         *     backups report `files`, `bytes`, `data_added` and `snapshot_id` (a dry run
+         *     also the `files_*` counts). `recovered` marks a backup found already made
+         *     after a restart.
+         */
+        UploadBackupResult: {
+            /** @enum {string} */
+            mode?: "encrypted" | "plain";
+            device?: string;
+            upload_id?: string;
+            dry_run?: boolean;
+            recovered?: boolean;
+            snapshot_id?: string;
+            files?: number;
+            bytes?: number;
+            data_added?: number;
+            files_new?: number;
+            files_changed?: number;
+            files_unmodified?: number;
+            bytes_stored?: number;
+            items?: {
+                path: string;
+                /** @enum {string} */
+                action: "new" | "changed" | "unchanged";
+            }[];
+            exclusions?: components["schemas"]["Exclusion"][];
+        };
+        /** @description Result of `library_verify`: files read again and files whose checksum matched. */
+        LibraryVerifyResult: {
+            checked?: number;
+            ok?: number;
+            exclusions?: components["schemas"]["Exclusion"][];
+        };
+        /**
+         * @description Result of `repo_maintenance`. `checked` is false, with `message`, when
+         *     there is no repository yet; `read_data_percent` is the share of the data
+         *     read back during the check.
+         */
+        RepoMaintenanceResult: {
+            checked?: boolean;
+            pruned?: boolean;
+            read_data_percent?: number;
+            message?: string;
+            exclusions?: components["schemas"]["Exclusion"][];
+        };
+        /** @description Result of `diagnostics`: one entry per check; failed checks are also exclusions. */
+        DiagnosticsResult: {
+            checks?: {
+                name: string;
+                ok: boolean;
+                detail: string;
+            }[];
+            exclusions?: components["schemas"]["Exclusion"][];
+        };
         Job: {
             id: string;
             kind: string;
@@ -959,12 +1019,14 @@ export interface components {
             };
             progress: components["schemas"]["Progress"];
             /**
-             * @description Present when the job succeeded. `exclusions` lists what was not included,
-             *     as objects with `item` and `reason`.
+             * @description Present when the job succeeded. Its shape depends on `kind`:
+             *     `upload_backup` → UploadBackupResult, `library_verify` → LibraryVerifyResult,
+             *     `repo_maintenance` → RepoMaintenanceResult, `diagnostics` → DiagnosticsResult.
+             *     Every field may be missing in results of jobs that ran on older versions.
+             *     `exclusions` lists what was not included; it makes the status
+             *     `succeeded_with_exclusions`.
              */
-            result?: {
-                [key: string]: unknown;
-            };
+            result?: components["schemas"]["UploadBackupResult"] | components["schemas"]["LibraryVerifyResult"] | components["schemas"]["RepoMaintenanceResult"] | components["schemas"]["DiagnosticsResult"];
             /** @description Present when the job failed or was interrupted. */
             error?: string;
             /** Format: date-time */
@@ -980,6 +1042,24 @@ export interface components {
     responses: {
         /** @description Error */
         Error: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description Refused. `error.code` says why:
+         *     - `mfa_enrollment_required`: the server requires two-factor authentication
+         *       and the user has not turned it on; only the operations under `/v1/me`,
+         *       `GET /v1/me` and `POST /v1/auth/logout` stay open, so the user can set it up.
+         *     - `bad_origin`: a request that changes something, authenticated by the
+         *       session cookie, did not come from the server's own pages.
+         *     - `forbidden`: only administrators can do this.
+         *     Some operations add their own codes, listed in their description.
+         */
+        Forbidden: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1155,6 +1235,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
         };
     };
     getMe: {
@@ -1203,7 +1284,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
-            403: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             429: components["responses"]["Error"];
         };
     };
@@ -1260,7 +1341,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
-            403: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Error"];
             429: components["responses"]["Error"];
         };
@@ -1290,7 +1371,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Error"];
-            403: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Error"];
             429: components["responses"]["Error"];
         };
@@ -1324,6 +1405,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Error"];
         };
     };
@@ -1369,6 +1451,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -1393,6 +1476,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
         };
     };
     createToken: {
@@ -1419,6 +1503,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
         };
     };
     deleteToken: {
@@ -1440,6 +1525,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -1464,7 +1550,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
-            403: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
         };
     };
     createUser: {
@@ -1491,7 +1577,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
-            403: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             409: components["responses"]["Error"];
         };
     };
@@ -1514,7 +1600,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Error"];
-            403: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
         };
@@ -1545,7 +1631,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
-            403: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
         };
@@ -1571,6 +1657,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
         };
     };
     createUpload: {
@@ -1613,6 +1700,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
         };
     };
     getUpload: {
@@ -1636,6 +1724,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -1658,6 +1747,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
         };
@@ -1694,6 +1784,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
             /** @description The path is taken (`path_conflict`) or the upload is closed (`upload_closed`). */
             409: {
@@ -1744,6 +1835,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             413: components["responses"]["Error"];
@@ -1779,6 +1871,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
         };
@@ -1804,6 +1897,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
         };
     };
     updateDevice: {
@@ -1835,6 +1929,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -1865,6 +1960,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listLibraryFiles: {
@@ -1899,6 +1995,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -1934,6 +2031,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -1958,6 +2056,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
         };
     };
     planLibraryBackup: {
@@ -2008,6 +2107,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             413: components["responses"]["Error"];
         };
     };
@@ -2040,6 +2140,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -2076,6 +2177,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -2100,6 +2202,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
         };
     };
     deleteSnapshot: {
@@ -2121,6 +2224,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -2152,6 +2256,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -2180,6 +2285,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -2211,6 +2317,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
         };
     };
     createJob: {
@@ -2253,6 +2360,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
         };
     };
     getJob: {
@@ -2276,6 +2384,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -2300,6 +2409,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };
@@ -2324,6 +2434,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
         };
     };

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, useTemplateRef } from "vue";
+import { computed, onMounted, useTemplateRef } from "vue";
+import { errorText } from "../api/client";
 import { useJobs } from "../lib/jobs";
-import { overview } from "../lib/overview";
+import { overview, refreshOverview } from "../lib/overview";
 import { activeStatuses, bytes } from "../lib/format";
 import { savedTheme, themes } from "../lib/theme";
 import ActiveJobCard from "../components/ActiveJobCard.vue";
@@ -14,6 +15,12 @@ const { jobs, active, speed, cancel, error } = useJobs({ limit: 10 });
 const last = computed(() => jobs.value.find((j) => !activeStatuses.includes(j.status)) ?? null);
 const themeLabel = themes.find((t) => t.id === savedTheme())?.label ?? "Tema";
 const dialog = useTemplateRef<InstanceType<typeof DeviceDialog>>("dialog");
+
+// Load again on every visit: after turning on two-factor authentication the
+// overview that failed with mfa_enrollment_required now loads.
+onMounted(() => refreshOverview().catch(() => {}));
+const loadError = computed(() => overview.error);
+const needsMFA = computed(() => loadError.value?.code === "mfa_enrollment_required");
 
 const storage = computed(() => overview.storage);
 const plainBytes = computed(() => storage.value?.categories.reduce((n, c) => n + c.bytes, 0) ?? 0);
@@ -47,7 +54,14 @@ const deviceCount = computed(() => {
           <span>{{ deviceCount }}</span>
         </div>
         <div class="device-grid">
-          <div v-if="!overview.devices" class="panel body-sm">Caricamento dei dispositivi…</div>
+          <div v-if="needsMFA" class="panel body-sm load-error" role="alert">
+            <p>Il server richiede l'autenticazione a due fattori prima di mostrare i tuoi dispositivi.</p>
+            <RouterLink to="/account" class="button small">Configura autenticazione a due fattori</RouterLink>
+          </div>
+          <div v-else-if="loadError" class="panel body-sm load-error" role="alert">
+            <p class="error">Impossibile caricare i dispositivi: {{ errorText(loadError) }}</p>
+          </div>
+          <div v-else-if="!overview.devices" class="panel body-sm">Caricamento dei dispositivi…</div>
           <DeviceCard v-for="d in overview.devices ?? []" :key="d.id" :device="d" @edit="dialog?.open($event)" />
           <div class="add-card">
             <span class="tile sm"><Icon name="plus" :size="20" /></span>
@@ -93,6 +107,8 @@ const deviceCount = computed(() => {
 </template>
 
 <style scoped>
+.load-error { display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap-sm); }
+.load-error p { margin: 0; }
 .dash-grid { display: grid; gap: var(--gap-lg); align-items: start; }
 @media (min-width: 1200px) { .dash-grid { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); } }
 .device-grid { display: grid; gap: var(--gap-md); }

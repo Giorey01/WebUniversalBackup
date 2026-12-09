@@ -71,6 +71,13 @@ Lo scegli a ogni caricamento.
   server*. I file viaggiano a pezzi da 8 MiB: se la connessione cade, il caricamento
   riprende da dove si era fermato, anche dopo aver chiuso la pagina (basta
   riselezionare gli stessi file). Poi *Fai il backup*.
+  Un file riprende solo se percorso, dimensione e data di modifica coincidono con
+  quelli già sul server. Il confronto usa questi dati, non il contenuto: un file
+  modificato senza cambiare né dimensione né data non viene riconosciuto. Se non
+  coincidono, o se il caricamento è stato aperto da una versione precedente che
+  non registrava la data, il file non viene inviato e la pagina propone un nuovo
+  caricamento. Se il backup fallisce, il caricamento resta sul server e la pagina
+  propone *Riprova il backup* senza inviare di nuovo i file.
 - **Backup**: elenco dei backup; *Sfoglia* per navigare tra cartelle e scaricare un
   file o una cartella intera in zip.
 - **Lavori**: lo stato di ogni backup. Se qualcosa non è stato incluso (file

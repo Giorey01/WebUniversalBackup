@@ -513,3 +513,31 @@ func TestEveryRouteHasAccessLevel(t *testing.T) {
 		mustHaveAccess(r) // panics, failing the test, on a missing level
 	}
 }
+
+// TestForbiddenDocumented checks that every operation for which requireAuth can
+// answer 403 (mfa_enrollment_required, forbidden, bad_origin) declares it.
+func TestForbiddenDocumented(t *testing.T) {
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]map[string]any `yaml:"responses"`
+		} `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(api.OpenAPI, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var missing []string
+	for _, r := range New(config.Config{}, Services{}, nil, "").Routes() {
+		canForbid := r.Auth == signedIn || r.Auth == adminOnly || (r.Auth == enrolling && !isSafeMethod(r.Method))
+		if !canForbid {
+			continue
+		}
+		res := doc.Paths[r.Path][strings.ToLower(r.Method)].Responses["403"]
+		if res["$ref"] != "#/components/responses/Forbidden" {
+			missing = append(missing, r.Method+" "+r.Path)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		t.Fatalf("operations that can answer 403 without declaring the Forbidden response:\n%s", strings.Join(missing, "\n"))
+	}
+}
