@@ -115,6 +115,7 @@ func serve() error {
 	accounts.OnUserDeleted(repos)
 	snapshots := service.NewSnapshots(repos)
 	library := service.NewLibrary(st, cfg.LibraryDir, log)
+	devices := service.NewDevices(st, st, snapshots, repos, cfg.LibraryDir, log)
 	// Before any job runs: finish or undo plain imports a crash interrupted.
 	if err := library.Recover(ctx); err != nil {
 		return fmt.Errorf("recover library imports: %w", err)
@@ -147,7 +148,7 @@ func serve() error {
 	}
 
 	srv := httpapi.New(cfg, httpapi.Services{
-		Accounts: accounts, Jobs: jm, Uploads: uploads, Snapshots: snapshots, Library: library, Health: st,
+		Accounts: accounts, Jobs: jm, Uploads: uploads, Snapshots: snapshots, Library: library, Devices: devices, Health: st,
 		Web: web.Files(),
 	}, log, version)
 	go every(ctx, 10*time.Minute, func() {

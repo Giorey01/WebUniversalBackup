@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -862,4 +863,128 @@ func (j LibraryVerifyJob) Run(ctx context.Context, run jobs.Run) (jobs.Outcome, 
 		Result:     map[string]any{"checked": len(all), "ok": len(all) - len(problems)},
 		Exclusions: problems,
 	}, nil
+}
+
+// --- flat file list and selections (archive view) ---
+
+// FileQuery filters a device's plain files. Query matches the path, case-insensitively.
+type FileQuery struct {
+	Query    string
+	Category string // one of domain.Categories, or empty for all
+	Offset   int
+	Limit    int // default 100, at most 1000
+}
+
+// Files lists a device's plain files, newest first, with the total that match.
+func (l *Library) Files(ctx context.Context, p domain.Principal, device string, q FileQuery) ([]domain.LibraryFile, int, error) {
+	if err := validateDeviceDir(device); err != nil {
+		return nil, 0, errNoDevice
+	}
+	if q.Category != "" && !slices.Contains(domain.Categories, q.Category) {
+		return nil, 0, domain.Invalid("invalid_category", "The category must be media, chats, documents or other.")
+	}
+	if q.Limit <= 0 {
+		q.Limit = 100
+	}
+	q.Limit = min(q.Limit, 1000)
+	q.Offset = max(q.Offset, 0)
+	all, err := l.store.AllLibraryFiles(ctx, p.User.ID, device)
+	if err != nil {
+		return nil, 0, err
+	}
+	needle := strings.ToLower(strings.TrimSpace(q.Query))
+	match := all[:0:0]
+	for _, f := range all {
+		if q.Category != "" && domain.CategoryOf(f.Path) != q.Category {
+			continue
+		}
+		if needle != "" && !strings.Contains(strings.ToLower(f.Path), needle) {
+			continue
+		}
+		match = append(match, f)
+	}
+	sort.SliceStable(match, func(i, j int) bool { return match[i].UpdatedAt.After(match[j].UpdatedAt) })
+	total := len(match)
+	if q.Offset >= total {
+		return []domain.LibraryFile{}, total, nil
+	}
+	return match[q.Offset:min(q.Offset+q.Limit, total)], total, nil
+}
+
+const maxSelection = 10_000
+
+// DownloadSelection zips chosen files of a device. Paths are relative, as Files
+// returns them; ones that are not recorded files of the device are refused.
+func (l *Library) DownloadSelection(ctx context.Context, p domain.Principal, device string, paths []string) (LibraryDownload, error) {
+	devDir, err := l.deviceDir(p.User.ID, device)
+	if err != nil {
+		return LibraryDownload{}, err
+	}
+	if len(paths) == 0 || len(paths) > maxSelection {
+		return LibraryDownload{}, domain.Invalid("invalid_selection", fmt.Sprintf("Select between 1 and %d files.", maxSelection))
+	}
+	for _, fp := range paths {
+		if err := validateLibraryPath(fp); err != nil {
+			return LibraryDownload{}, err
+		}
+	}
+	known, err := l.store.LibraryFiles(ctx, p.User.ID, device, paths)
+	if err != nil {
+		return LibraryDownload{}, err
+	}
+	if len(known) != len(dedupe(paths)) {
+		return LibraryDownload{}, domain.NotFound("Some selected files are not in this device's backup.")
+	}
+	sel := dedupe(paths)
+	sort.Strings(sel)
+	return LibraryDownload{Entry: domain.Entry{Name: device, Type: "dir", Path: "/"}, Zip: func(w io.Writer) error {
+		zw := zip.NewWriter(w)
+		for _, fp := range sel {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := addToZip(zw, filepath.Join(devDir, filepath.FromSlash(fp)), path.Join(device, fp)); err != nil {
+				return err
+			}
+		}
+		return zw.Close()
+	}}, nil
+}
+
+func dedupe(s []string) []string {
+	seen := make(map[string]bool, len(s))
+	out := s[:0:0]
+	for _, v := range s {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func addToZip(zw *zip.Writer, name, entry string) error {
+	f, err := os.Open(name)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	hdr, err := zip.FileInfoHeader(info)
+	if err != nil {
+		return err
+	}
+	hdr.Name, hdr.Method = entry, zip.Store
+	fw, err := zw.CreateHeader(hdr)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(fw, f)
+	return err
 }

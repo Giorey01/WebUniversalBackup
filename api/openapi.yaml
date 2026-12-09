@@ -630,6 +630,145 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
+  /v1/devices:
+    get:
+      operationId: listDevices
+      summary: List your devices with what is backed up from each, most recent first
+      description: |
+        A device is created the first time an upload names it. `categories` covers
+        plain copies only: encrypted snapshots have no per-file index.
+      responses:
+        "200":
+          description: Devices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices]
+                properties:
+                  devices:
+                    type: array
+                    items: { $ref: "#/components/schemas/Device" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/devices/{id}:
+    patch:
+      operationId: updateDevice
+      summary: Set a device's platform, model and system version
+      description: Empty or missing fields keep their value. The name cannot change.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                platform: { type: string, enum: [unknown, android, ios, ipados, browser] }
+                model: { type: string, maxLength: 64 }
+                os_version: { type: string, maxLength: 64 }
+      responses:
+        "204": { description: Updated }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/storage:
+    get:
+      operationId: getStorage
+      summary: Space on the backup disk and what your backups take, by category
+      responses:
+        "200":
+          description: Storage overview
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [disk_total, disk_free, used_by_you, categories]
+                properties:
+                  disk_total: { type: integer, description: Size of the disk holding plain copies. }
+                  disk_free: { type: integer }
+                  used_by_you: { type: integer, description: Your plain copies plus your encrypted repository. }
+                  categories:
+                    type: array
+                    description: Plain copies only.
+                    items: { $ref: "#/components/schemas/CategoryStat" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/library/{device}/files:
+    get:
+      operationId: listLibraryFiles
+      summary: List a device's plain files, newest backup first
+      parameters:
+        - $ref: "#/components/parameters/Device"
+        - name: q
+          in: query
+          description: Text the path must contain (case-insensitive).
+          schema: { type: string }
+        - name: category
+          in: query
+          schema: { type: string, enum: [media, chats, documents, other] }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+      responses:
+        "200":
+          description: A page of files and the total that match
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files, total]
+                properties:
+                  files:
+                    type: array
+                    items: { $ref: "#/components/schemas/LibraryFile" }
+                  total: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/library/{device}/archive:
+    post:
+      operationId: downloadLibrarySelection
+      summary: Download selected files of a device as one zip
+      description: |
+        Send the relative paths as JSON, or as a form post with repeated `path`
+        fields (lets a browser save a large zip directly). At most 10000 files.
+      parameters:
+        - $ref: "#/components/parameters/Device"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paths]
+              properties:
+                paths:
+                  type: array
+                  items: { type: string }
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: array
+                  items: { type: string }
+      responses:
+        "200":
+          description: Zip archive
+          content:
+            application/zip:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /v1/library:
     get:
       operationId: listLibraryDevices
@@ -1171,6 +1310,45 @@ components:
         files: { type: integer, description: Files in this backup. }
         bytes: { type: integer, description: Total size of those files. }
         data_added: { type: integer, description: New data stored after deduplication and compression. }
+
+    CategoryStat:
+      type: object
+      required: [category, files, bytes]
+      properties:
+        category: { type: string, enum: [media, chats, documents, other] }
+        files: { type: integer }
+        bytes: { type: integer }
+
+    Device:
+      type: object
+      required: [id, name, platform, model, os_version, created_at, plain_files, plain_bytes, snapshots, snapshot_bytes, categories]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        platform: { type: string, enum: [unknown, android, ios, ipados, browser] }
+        model: { type: string }
+        os_version: { type: string }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        last_backup_at: { type: string, format: date-time }
+        plain_files: { type: integer }
+        plain_bytes: { type: integer }
+        snapshots: { type: integer, description: Encrypted backups of this device. }
+        snapshot_bytes: { type: integer, description: Size of the latest encrypted backup. }
+        categories:
+          type: array
+          items: { $ref: "#/components/schemas/CategoryStat" }
+
+    LibraryFile:
+      type: object
+      required: [path, size, modified_at, backed_up_at, category, versions]
+      properties:
+        path: { type: string }
+        size: { type: integer }
+        modified_at: { type: string, format: date-time }
+        backed_up_at: { type: string, format: date-time }
+        category: { type: string, enum: [media, chats, documents, other] }
+        versions: { type: integer, description: Older copies kept. }
 
     LibraryDevice:
       type: object

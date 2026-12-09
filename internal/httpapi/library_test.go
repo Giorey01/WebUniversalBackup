@@ -28,6 +28,7 @@ func newPlainEnv(t *testing.T) (*env, string) {
 		}, log)
 		lib := service.NewLibrary(st, libDir, log)
 		svc.Uploads, svc.Library = uploads, lib
+		svc.Devices = service.NewDevices(st, st, nil, nil, libDir, log)
 		jm.Register("library_verify", service.LibraryVerifyJob{Library: lib})
 		jm.RegisterInternal(service.UploadBackupKind, service.UploadBackupJob{Uploads: uploads, Library: lib})
 	}})
@@ -234,5 +235,96 @@ func TestFirstAdminSetup(t *testing.T) {
 	}
 	if r := e.do("GET", "/v1/setup", "", nil); r.body["needs_setup"] != false {
 		t.Fatalf("status after: %v", r.body)
+	}
+}
+
+func TestDevicesStorageFilesAndSelection(t *testing.T) {
+	e, _ := newPlainEnv(t)
+	e.addUser("g@example.com", "giulia password 1", false)
+	e.addUser("x@example.com", "other password 1", false)
+	g := e.login("g@example.com", "giulia password 1")
+	x := e.login("x@example.com", "other password 1")
+	e.sendPlain(g, "Pixel", map[string]string{
+		"DCIM/IMG_1.jpg": "jpeg!", "WhatsApp/Media/voice.opus": "opus", "Documents/tax.pdf": "pdf", "misc.bin": "b",
+	}, false)
+
+	r := e.do("GET", "/v1/devices", g, nil)
+	devs := r.body["devices"].([]any)
+	if r.status != 200 || len(devs) != 1 {
+		t.Fatalf("devices: %d %v", r.status, r.body)
+	}
+	d := devs[0].(map[string]any)
+	if d["name"] != "Pixel" || d["plain_files"].(float64) != 4 || d["last_backup_at"] == nil || d["platform"] != "unknown" {
+		t.Fatalf("device: %v", d)
+	}
+	cats := map[string]float64{}
+	for _, c := range d["categories"].([]any) {
+		cm := c.(map[string]any)
+		cats[cm["category"].(string)] = cm["files"].(float64)
+	}
+	if cats["media"] != 1 || cats["chats"] != 1 || cats["documents"] != 1 || cats["other"] != 1 {
+		t.Fatalf("categories: %v", cats)
+	}
+	if r := e.do("GET", "/v1/devices", x, nil); len(r.body["devices"].([]any)) != 0 {
+		t.Fatalf("other user sees devices: %v", r.body)
+	}
+
+	id := d["id"].(string)
+	if r := e.do("PATCH", "/v1/devices/"+id, g, map[string]any{"platform": "android", "model": "Pixel 8", "os_version": "Android 15"}); r.status != 204 {
+		t.Fatalf("patch: %d %v", r.status, r.body)
+	}
+	if r := e.do("PATCH", "/v1/devices/"+id, x, map[string]any{"model": "x"}); r.status != 404 {
+		t.Fatalf("other user patches: %d", r.status)
+	}
+	if r := e.do("PATCH", "/v1/devices/"+id, g, map[string]any{"platform": "symbian"}); r.status != 400 {
+		t.Fatalf("bad platform: %d", r.status)
+	}
+	d = e.do("GET", "/v1/devices", g, nil).body["devices"].([]any)[0].(map[string]any)
+	if d["model"] != "Pixel 8" || d["platform"] != "android" {
+		t.Fatalf("after patch: %v", d)
+	}
+
+	st := e.do("GET", "/v1/storage", g, nil)
+	if st.status != 200 || st.body["disk_total"].(float64) <= 0 || st.body["used_by_you"].(float64) != 13 {
+		t.Fatalf("storage: %v", st.body)
+	}
+
+	f := e.do("GET", "/v1/library/Pixel/files?category=media", g, nil)
+	if f.body["total"].(float64) != 1 || f.body["files"].([]any)[0].(map[string]any)["path"] != "DCIM/IMG_1.jpg" {
+		t.Fatalf("files by category: %v", f.body)
+	}
+	if f := e.do("GET", "/v1/library/Pixel/files?q=TAX", g, nil); f.body["total"].(float64) != 1 {
+		t.Fatalf("search: %v", f.body)
+	}
+	if f := e.do("GET", "/v1/library/Pixel/files?limit=2&offset=2", g, nil); len(f.body["files"].([]any)) != 2 || f.body["total"].(float64) != 4 {
+		t.Fatalf("paging: %v", f.body)
+	}
+
+	// Selection as JSON, and as a browser form post.
+	sel := e.do("POST", "/v1/library/Pixel/archive", g, map[string]any{"paths": []string{"DCIM/IMG_1.jpg", "Documents/tax.pdf"}})
+	if sel.status != 200 || sel.header.Get("Content-Type") != "application/zip" {
+		t.Fatalf("selection: %d %v", sel.status, sel.header)
+	}
+	req, _ := http.NewRequest("POST", e.srv.URL+"/v1/library/Pixel/archive", strings.NewReader("path=DCIM%2FIMG_1.jpg&path=misc.bin"))
+	req.Header.Set("Authorization", "Bearer "+g)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zb, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	zr, err := zip.NewReader(bytes.NewReader(zb), int64(len(zb)))
+	if err != nil || len(zr.File) != 2 || zr.File[0].Name != "Pixel/DCIM/IMG_1.jpg" {
+		t.Fatalf("form selection: %v %v", err, zr)
+	}
+	if r := e.do("POST", "/v1/library/Pixel/archive", g, map[string]any{"paths": []string{"../../etc/passwd"}}); r.status != 400 {
+		t.Fatalf("traversal in selection: %d", r.status)
+	}
+	if r := e.do("POST", "/v1/library/Pixel/archive", g, map[string]any{"paths": []string{"nope.txt"}}); r.status != 404 {
+		t.Fatalf("unknown file in selection: %d", r.status)
+	}
+	if r := e.do("POST", "/v1/library/Pixel/archive", x, map[string]any{"paths": []string{"misc.bin"}}); r.status != 404 {
+		t.Fatalf("other user's selection: %d", r.status)
 	}
 }

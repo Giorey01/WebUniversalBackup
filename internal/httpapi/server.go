@@ -29,6 +29,7 @@ type Server struct {
 	uploads   *uploadController
 	snapshots *snapshotController
 	library   *libraryController
+	devices   *deviceController
 }
 
 func New(cfg config.Config, svc Services, log *slog.Logger, version string) *Server {
@@ -41,6 +42,7 @@ func New(cfg config.Config, svc Services, log *slog.Logger, version string) *Ser
 	s.uploads = &uploadController{srv: s, uploads: svc.Uploads}
 	s.snapshots = &snapshotController{srv: s, snapshots: svc.Snapshots}
 	s.library = &libraryController{srv: s, library: svc.Library}
+	s.devices = &deviceController{srv: s, devices: svc.Devices}
 	return s
 }
 
@@ -71,7 +73,7 @@ func (s *Server) Routes() []Route {
 	var all []Route
 	for _, group := range [][]Route{
 		s.system.routes(), s.auth.routes(), s.account.routes(), s.users.routes(), s.jobs.routes(),
-		s.uploads.routes(), s.snapshots.routes(), s.library.routes(),
+		s.uploads.routes(), s.snapshots.routes(), s.library.routes(), s.devices.routes(),
 	} {
 		all = append(all, group...)
 	}

@@ -83,6 +83,15 @@ type LibraryService interface {
 	Plan(ctx context.Context, p domain.Principal, device string, files []service.PlanFile) ([]service.PlanItem, service.PlanSummary, error)
 	Browse(ctx context.Context, p domain.Principal, device, path string) (domain.Entry, []domain.Entry, error)
 	Download(ctx context.Context, p domain.Principal, device, path string) (service.LibraryDownload, error)
+	Files(ctx context.Context, p domain.Principal, device string, q service.FileQuery) ([]domain.LibraryFile, int, error)
+	DownloadSelection(ctx context.Context, p domain.Principal, device string, paths []string) (service.LibraryDownload, error)
+}
+
+// DeviceService summarizes devices and storage.
+type DeviceService interface {
+	List(ctx context.Context, p domain.Principal) ([]service.DeviceSummary, error)
+	UpdateInfo(ctx context.Context, p domain.Principal, id string, in service.DeviceInfoInput) (domain.Device, error)
+	Storage(ctx context.Context, p domain.Principal) (service.StorageStats, error)
 }
 
 type SnapshotService interface {
@@ -104,6 +113,7 @@ type Services struct {
 	Uploads   UploadService
 	Snapshots SnapshotService
 	Library   LibraryService
+	Devices   DeviceService
 	Health    HealthChecker
 	// Web holds the built web app; nil serves the API only.
 	Web fs.FS

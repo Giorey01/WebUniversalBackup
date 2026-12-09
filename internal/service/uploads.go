@@ -25,6 +25,8 @@ import (
 // UploadStore keeps uploads and the files declared in them.
 type UploadStore interface {
 	CreateUpload(ctx context.Context, userID, deviceName, mode string, expiresAt time.Time) (domain.Upload, error)
+	// TouchDevice registers the user's device by name (creating it on first use).
+	TouchDevice(ctx context.Context, userID, name string) (domain.Device, error)
 	GetUpload(ctx context.Context, userID, id string) (domain.Upload, error)
 	ListUploads(ctx context.Context, userID string, limit int) ([]domain.Upload, error)
 	SetUploadStatus(ctx context.Context, userID, id, from, to, jobID string) error
@@ -133,6 +135,9 @@ func (u *Uploads) Create(ctx context.Context, p domain.Principal, deviceName, mo
 		}
 	default:
 		return domain.Upload{}, domain.Invalid("invalid_mode", `The mode must be "encrypted" or "plain".`)
+	}
+	if _, err := u.store.TouchDevice(ctx, p.User.ID, name); err != nil {
+		return domain.Upload{}, err
 	}
 	return u.store.CreateUpload(ctx, p.User.ID, name, mode, time.Now().Add(u.cfg.TTL))
 }
@@ -372,7 +377,7 @@ func (u *Uploads) Commit(ctx context.Context, p domain.Principal, uploadID strin
 	if len(files) == 0 {
 		return domain.Job{}, domain.Invalid("empty_upload", "Add at least one file before starting the backup.")
 	}
-	params, _ := json.Marshal(uploadBackupParams{UploadID: uploadID, DryRun: dryRun})
+	params, _ := json.Marshal(uploadBackupParams{UploadID: uploadID, DryRun: dryRun, Device: up.DeviceName})
 	job, _, err := u.jobs.CreateInternal(ctx, p.User.ID, UploadBackupKind, params, "")
 	if err != nil {
 		return domain.Job{}, err
@@ -477,6 +482,7 @@ type UploadBackupJob struct {
 type uploadBackupParams struct {
 	UploadID string `json:"upload_id"`
 	DryRun   bool   `json:"dry_run,omitempty"`
+	Device   string `json:"device,omitempty"` // shown in the activity log while the job runs
 }
 
 func (j UploadBackupJob) ValidateParams(raw json.RawMessage) error {

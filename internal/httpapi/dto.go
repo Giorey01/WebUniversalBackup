@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/giorey01/webuniversalbackup/internal/domain"
+	"github.com/giorey01/webuniversalbackup/internal/service"
 )
 
 // JSON shapes of the API, kept apart from domain entities so internal fields
@@ -137,4 +138,78 @@ type libraryDeviceJSON struct {
 
 func toLibraryDeviceJSON(d domain.LibraryDevice) libraryDeviceJSON {
 	return libraryDeviceJSON{Name: d.Name, Files: d.Files, Bytes: d.Bytes, UpdatedAt: d.UpdatedAt.UTC().Format(time.RFC3339Nano)}
+}
+
+type categoryJSON struct {
+	Category string `json:"category"`
+	Files    int64  `json:"files"`
+	Bytes    int64  `json:"bytes"`
+}
+
+func toCategoriesJSON(cs []service.CategoryStat) []categoryJSON {
+	out := make([]categoryJSON, len(cs))
+	for i, c := range cs {
+		out[i] = categoryJSON{Category: c.Category, Files: c.Files, Bytes: c.Bytes}
+	}
+	return out
+}
+
+type deviceJSON struct {
+	ID            string         `json:"id"`
+	Name          string         `json:"name"`
+	Platform      string         `json:"platform"`
+	Model         string         `json:"model"`
+	OSVersion     string         `json:"os_version"`
+	CreatedAt     time.Time      `json:"created_at"`
+	LastSeenAt    *time.Time     `json:"last_seen_at,omitempty"`
+	LastBackupAt  *time.Time     `json:"last_backup_at,omitempty"`
+	PlainFiles    int64          `json:"plain_files"`
+	PlainBytes    int64          `json:"plain_bytes"`
+	Snapshots     int            `json:"snapshots"`
+	SnapshotBytes int64          `json:"snapshot_bytes"`
+	Categories    []categoryJSON `json:"categories"`
+}
+
+type devicesResponse struct {
+	Devices []deviceJSON `json:"devices"`
+}
+
+func toDeviceJSON(d service.DeviceSummary) deviceJSON {
+	cats := d.Categories
+	if cats == nil {
+		cats = []service.CategoryStat{}
+	}
+	return deviceJSON{ID: d.ID, Name: d.Name, Platform: d.Platform, Model: d.Model, OSVersion: d.OSVersion,
+		CreatedAt: d.CreatedAt.UTC(), LastSeenAt: utcPtr(d.LastSeenAt), LastBackupAt: utcPtr(d.LastBackupAt),
+		PlainFiles: d.PlainFiles, PlainBytes: d.PlainBytes, Snapshots: d.Snapshots, SnapshotBytes: d.SnapshotBytes,
+		Categories: toCategoriesJSON(cats)}
+}
+
+func utcPtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}
+
+type storageJSON struct {
+	DiskTotal  int64          `json:"disk_total"`
+	DiskFree   int64          `json:"disk_free"`
+	UsedByYou  int64          `json:"used_by_you"`
+	Categories []categoryJSON `json:"categories"`
+}
+
+type libraryFileJSON struct {
+	Path       string    `json:"path"`
+	Size       int64     `json:"size"`
+	ModifiedAt time.Time `json:"modified_at"`
+	BackedUpAt time.Time `json:"backed_up_at"`
+	Category   string    `json:"category"`
+	Versions   int       `json:"versions"`
+}
+
+type libraryFilesResponse struct {
+	Files []libraryFileJSON `json:"files"`
+	Total int               `json:"total"`
 }

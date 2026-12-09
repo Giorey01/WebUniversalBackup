@@ -1,0 +1,61 @@
+package httpapi
+
+import (
+	"net/http"
+
+	"github.com/giorey01/webuniversalbackup/internal/service"
+)
+
+// deviceController serves the user's devices and storage overview.
+type deviceController struct {
+	srv     *Server
+	devices DeviceService
+}
+
+func (c *deviceController) routes() []Route {
+	return []Route{
+		{http.MethodGet, "/v1/devices", signedIn, c.list},
+		{http.MethodPatch, "/v1/devices/{id}", signedIn, c.update},
+		{http.MethodGet, "/v1/storage", signedIn, c.storage},
+	}
+}
+
+func (c *deviceController) list(w http.ResponseWriter, r *http.Request) {
+	list, err := c.devices.List(r.Context(), principal(r))
+	if err != nil {
+		c.srv.fail(w, r, err)
+		return
+	}
+	out := make([]deviceJSON, len(list))
+	for i, d := range list {
+		out[i] = toDeviceJSON(d)
+	}
+	writeJSON(w, http.StatusOK, devicesResponse{Devices: out})
+}
+
+func (c *deviceController) update(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Platform  string `json:"platform"`
+		Model     string `json:"model"`
+		OSVersion string `json:"os_version"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if _, err := c.devices.UpdateInfo(r.Context(), principal(r), r.PathValue("id"),
+		service.DeviceInfoInput{Platform: req.Platform, Model: req.Model, OSVersion: req.OSVersion}); err != nil {
+		c.srv.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *deviceController) storage(w http.ResponseWriter, r *http.Request) {
+	st, err := c.devices.Storage(r.Context(), principal(r))
+	if err != nil {
+		c.srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, storageJSON{DiskTotal: st.DiskTotal, DiskFree: st.DiskFree, UsedByYou: st.UsedByUser,
+		Categories: toCategoriesJSON(st.Categories)})
+}

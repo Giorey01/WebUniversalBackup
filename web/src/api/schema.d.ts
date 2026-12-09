@@ -409,6 +409,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your devices with what is backed up from each, most recent first
+         * @description A device is created the first time an upload names it. `categories` covers
+         *     plain copies only: encrypted snapshots have no per-file index.
+         */
+        get: operations["listDevices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/devices/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set a device's platform, model and system version
+         * @description Empty or missing fields keep their value. The name cannot change.
+         */
+        patch: operations["updateDevice"];
+        trace?: never;
+    };
+    "/v1/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Space on the backup disk and what your backups take, by category */
+        get: operations["getStorage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/library/{device}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a device's plain files, newest backup first */
+        get: operations["listLibraryFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/library/{device}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download selected files of a device as one zip
+         * @description Send the relative paths as JSON, or as a form post with repeated `path`
+         *     fields (lets a browser save a large zip directly). At most 10000 files.
+         */
+        post: operations["downloadLibrarySelection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/library": {
         parameters: {
             query?: never;
@@ -789,6 +885,45 @@ export interface components {
             bytes: number;
             /** @description New data stored after deduplication and compression. */
             data_added: number;
+        };
+        CategoryStat: {
+            /** @enum {string} */
+            category: "media" | "chats" | "documents" | "other";
+            files: number;
+            bytes: number;
+        };
+        Device: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            platform: "unknown" | "android" | "ios" | "ipados" | "browser";
+            model: string;
+            os_version: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_seen_at?: string;
+            /** Format: date-time */
+            last_backup_at?: string;
+            plain_files: number;
+            plain_bytes: number;
+            /** @description Encrypted backups of this device. */
+            snapshots: number;
+            /** @description Size of the latest encrypted backup. */
+            snapshot_bytes: number;
+            categories: components["schemas"]["CategoryStat"][];
+        };
+        LibraryFile: {
+            path: string;
+            size: number;
+            /** Format: date-time */
+            modified_at: string;
+            /** Format: date-time */
+            backed_up_at: string;
+            /** @enum {string} */
+            category: "media" | "chats" | "documents" | "other";
+            /** @description Older copies kept. */
+            versions: number;
         };
         LibraryDevice: {
             name: string;
@@ -1646,6 +1781,160 @@ export interface operations {
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+        };
+    };
+    listDevices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Devices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        devices: components["schemas"]["Device"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    updateDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    platform?: "unknown" | "android" | "ios" | "ipados" | "browser";
+                    model?: string;
+                    os_version?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Storage overview */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Size of the disk holding plain copies. */
+                        disk_total: number;
+                        disk_free: number;
+                        /** @description Your plain copies plus your encrypted repository. */
+                        used_by_you: number;
+                        /** @description Plain copies only. */
+                        categories: components["schemas"]["CategoryStat"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    listLibraryFiles: {
+        parameters: {
+            query?: {
+                /** @description Text the path must contain (case-insensitive). */
+                q?: string;
+                category?: "media" | "chats" | "documents" | "other";
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The device folder's name. */
+                device: components["parameters"]["Device"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of files and the total that match */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        files: components["schemas"]["LibraryFile"][];
+                        total: number;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    downloadLibrarySelection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The device folder's name. */
+                device: components["parameters"]["Device"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    paths: string[];
+                };
+                "application/x-www-form-urlencoded": {
+                    path?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Zip archive */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     listLibraryDevices: {

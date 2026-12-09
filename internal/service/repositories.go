@@ -179,3 +179,12 @@ func (r *Repositories) RemoveUserData(_ context.Context, userID string) error {
 	}
 	return os.RemoveAll(dir)
 }
+
+// Size is the user's repository size on disk as last measured; 0 without one.
+func (r *Repositories) Size(ctx context.Context, userID string) (int64, error) {
+	repo, err := r.store.GetRepository(ctx, userID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return 0, nil
+	}
+	return repo.SizeBytes, err
+}

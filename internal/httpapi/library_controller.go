@@ -3,8 +3,10 @@ package httpapi
 import (
 	"mime"
 	"net/http"
+	"strconv"
 	"time"
 
+	"github.com/giorey01/webuniversalbackup/internal/domain"
 	"github.com/giorey01/webuniversalbackup/internal/service"
 )
 
@@ -20,6 +22,8 @@ func (c *libraryController) routes() []Route {
 		{"POST", "/v1/library/{device}/plan", signedIn, c.plan},
 		{"GET", "/v1/library/{device}/tree", signedIn, c.tree},
 		{"GET", "/v1/library/{device}/download", signedIn, c.download},
+		{"GET", "/v1/library/{device}/files", signedIn, c.files},
+		{"POST", "/v1/library/{device}/archive", signedIn, c.archive},
 	}
 }
 
@@ -123,4 +127,59 @@ func attachment(name string) string {
 		return v
 	}
 	return "attachment"
+}
+
+func (c *libraryController) files(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	files, total, err := c.library.Files(r.Context(), principal(r), r.PathValue("device"),
+		service.FileQuery{Query: q.Get("q"), Category: q.Get("category"), Offset: offset, Limit: limit})
+	if err != nil {
+		c.srv.fail(w, r, err)
+		return
+	}
+	out := make([]libraryFileJSON, len(files))
+	for i, f := range files {
+		out[i] = libraryFileJSON{Path: f.Path, Size: f.Size, ModifiedAt: f.ModTime.UTC(), BackedUpAt: f.UpdatedAt.UTC(),
+			Category: domain.CategoryOf(f.Path), Versions: f.Versions}
+	}
+	writeJSON(w, http.StatusOK, libraryFilesResponse{Files: out, Total: total})
+}
+
+// archive zips selected files. It takes a JSON body, or a regular form post
+// (repeated "path" fields) so the browser can save a large zip without holding
+// it in memory; cookie requests still pass the Origin check in requireAuth.
+func (c *libraryController) archive(w http.ResponseWriter, r *http.Request) {
+	var paths []string
+	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if ct == "application/x-www-form-urlencoded" {
+		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+		if err := r.ParseForm(); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "The form cannot be read.")
+			return
+		}
+		paths = r.PostForm["path"]
+	} else {
+		var req struct {
+			Paths []string `json:"paths"`
+		}
+		if !decodeJSONLimit(w, r, &req, 8<<20) {
+			return
+		}
+		paths = req.Paths
+	}
+	d, err := c.library.DownloadSelection(r.Context(), principal(r), r.PathValue("device"), paths)
+	if err != nil {
+		c.srv.fail(w, r, err)
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", attachment(d.Entry.Name+"-selezione.zip"))
+	w.WriteHeader(http.StatusOK)
+	if err := d.Zip(w); err != nil {
+		c.srv.log.Error("selection download failed") // the error can name files: not logged
+		panic(http.ErrAbortHandler)
+	}
 }
