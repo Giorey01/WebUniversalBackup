@@ -96,6 +96,26 @@ func (t *tail) String() string {
 	return strings.Join(lines, " | ")
 }
 
+// PublicMessage describes the failure to the user (jobs.PublicMessager) without
+// restic's raw output, which names server paths and the user's files.
+func (e *Error) PublicMessage() string {
+	msg := fmt.Sprintf("The backup tool failed (restic %s, exit code %d)", e.Op, e.ExitCode)
+	low := strings.ToLower(e.Stderr)
+	switch {
+	case strings.Contains(low, "no space left"):
+		msg += ": the server's disk is full."
+	case strings.Contains(low, "wrong password"):
+		msg += ": the repository key does not match. The master key may have changed."
+	case strings.Contains(low, "already locked"), strings.Contains(low, "unable to create lock"):
+		msg += ": another operation is using the repository. Try again later."
+	case strings.Contains(low, "permission denied"):
+		msg += ": the server cannot access the repository (permissions)."
+	default:
+		msg += ". The server log has the details."
+	}
+	return msg
+}
+
 // LogValue keeps restic's output out of server logs: it can name the user's files.
 // The full message still reaches the user through the job's error.
 func (e *Error) LogValue() slog.Value {

@@ -449,3 +449,67 @@ func TestBadRequests(t *testing.T) {
 		t.Fatalf("basic auth: %d", r.status)
 	}
 }
+
+func TestRequestDecodingAndMethods(t *testing.T) {
+	e := newEnv(t)
+	e.addUser("a@example.com", "admin password 1", true)
+	tok := e.login("a@example.com", "admin password 1")
+	send := func(method, path, ct, body string) (int, http.Header, string) {
+		req, _ := http.NewRequest(method, e.srv.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if ct != "" {
+			req.Header.Set("Content-Type", ct)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, res.Header, string(b)
+	}
+	for _, c := range []struct {
+		name, ct, body string
+		want           int
+	}{
+		{"charset is fine", "application/json; charset=utf-8", `{"kind":"test.block"}`, 202},
+		{"null", "application/json", `null`, 400},
+		{"array", "application/json", `[]`, 400},
+		{"two objects", "application/json", `{"kind":"test.block"} {"kind":"x"}`, 400},
+		{"unknown field", "application/json", `{"kind":"test.block","nope":1}`, 400},
+		{"lookalike type", "application/jsonp", `{"kind":"test.block"}`, 415},
+		{"truncated", "application/json", `{"kind":`, 400},
+	} {
+		st, _, body := send("POST", "/v1/jobs", c.ct, c.body)
+		if st != c.want {
+			t.Errorf("%s: %d %s", c.name, st, body)
+		}
+		if st == 202 {
+			var j map[string]any
+			json.Unmarshal([]byte(body), &j)
+			e.do("POST", "/v1/jobs/"+j["id"].(string)+"/cancel", tok, nil)
+		}
+	}
+	st, h, _ := send("DELETE", "/v1/jobs", "", "")
+	if st != 405 || !strings.Contains(h.Get("Allow"), "GET") || !strings.Contains(h.Get("Allow"), "POST") {
+		t.Fatalf("405: %d %v", st, h.Get("Allow"))
+	}
+	if st, _, _ := send("GET", "/v1/nothing-here", "", ""); st != 404 {
+		t.Fatalf("unknown path: %d", st)
+	}
+}
+
+func TestRouteWithoutAccessLevelIsRefused(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("a route with the zero access level was accepted")
+		}
+	}()
+	mustHaveAccess(Route{Method: "GET", Path: "/v1/x"})
+}
+
+func TestEveryRouteHasAccessLevel(t *testing.T) {
+	for _, r := range New(config.Config{}, Services{}, nil, "").Routes() {
+		mustHaveAccess(r) // panics, failing the test, on a missing level
+	}
+}

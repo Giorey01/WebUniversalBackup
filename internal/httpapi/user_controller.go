@@ -9,7 +9,7 @@ import (
 // userController is user administration, for administrators only.
 type userController struct {
 	srv      *Server
-	accounts AccountService
+	accounts UserAdminService
 }
 
 func (c *userController) routes() []Route {
@@ -44,7 +44,7 @@ func (c *userController) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principal(r)
-	u, err := c.accounts.CreateUser(r.Context(), &p, service.CreateUserInput{
+	u, err := c.accounts.CreateUser(r.Context(), p, service.CreateUserInput{
 		Email: req.Email, Password: req.Password, IsAdmin: req.IsAdmin,
 	})
 	if err != nil {

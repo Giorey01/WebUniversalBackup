@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -29,6 +30,7 @@ type UploadStore interface {
 	SetUploadStatus(ctx context.Context, userID, id, from, to, jobID string) error
 	ExpiredUploads(ctx context.Context, now time.Time) ([]domain.Upload, error)
 	StalledUploads(ctx context.Context) ([]domain.Upload, error)
+	FinishedUploads(ctx context.Context) ([]domain.Upload, error)
 
 	AddUploadFile(ctx context.Context, f domain.UploadFile) (domain.UploadFile, error)
 	GetUploadFile(ctx context.Context, uploadID, fileID string) (domain.UploadFile, error)
@@ -66,8 +68,14 @@ type Uploads struct {
 	// freeSpace reports available bytes on the staging disk; replaceable in tests.
 	freeSpace func(dir string) (int64, error)
 
-	uploadLocks keyedMutex
-	fileLocks   keyedMutex
+	// Lock order: uploadLocks, then declareLocks or fileLocks, then userLocks.
+	// uploadLocks is shared by AddFile and WriteChunk and exclusive for state
+	// changes (commit, abort, expiry, job start), so a state change waits for
+	// chunks in flight and no chunk is written after it.
+	uploadLocks  keyedRWMutex
+	declareLocks keyedMutex // one AddFile at a time per upload (path checks)
+	fileLocks    keyedMutex // one WriteChunk at a time per file
+	userLocks    keyedMutex // quota check and reservation, across a user's uploads
 }
 
 func NewUploads(store UploadStore, jobStarter JobStarter, cfg UploadsConfig, log *slog.Logger) *Uploads {
@@ -183,8 +191,10 @@ func (u *Uploads) AddFile(ctx context.Context, p domain.Principal, uploadID stri
 	if in.Size < 0 {
 		return domain.UploadFile{}, domain.Invalid("invalid_size", "size must be zero or more bytes.")
 	}
-	unlock := u.uploadLocks.Lock(uploadID)
-	defer unlock()
+	unlockUpload := u.uploadLocks.RLock(uploadID)
+	defer unlockUpload()
+	unlockDeclare := u.declareLocks.Lock(uploadID)
+	defer unlockDeclare()
 	up, err := u.get(ctx, p, uploadID)
 	if err != nil {
 		return domain.UploadFile{}, err
@@ -204,12 +214,16 @@ func (u *Uploads) AddFile(ctx context.Context, p domain.Principal, uploadID stri
 	}
 
 	f := domain.UploadFile{UploadID: uploadID, Path: in.Path, Size: in.Size, ModifiedAt: in.ModifiedAt, Status: domain.FilePending}
+	// The declared size is reserved by the insert below; hold the user's lock from
+	// the quota check to the insert, so parallel uploads cannot both take the same space.
+	unlockUser := u.userLocks.Lock(p.User.ID)
+	defer unlockUser()
 	switch staged, err := u.store.StagedBytes(ctx, p.User.ID); {
 	case err != nil:
 		return domain.UploadFile{}, err
 	case u.cfg.MaxFileSize > 0 && in.Size > u.cfg.MaxFileSize:
 		f.Status, f.RejectReason = domain.FileRejected, fmt.Sprintf("larger than the server limit of %d bytes", u.cfg.MaxFileSize)
-	case u.cfg.StagingQuota > 0 && staged+in.Size > u.cfg.StagingQuota:
+	case u.cfg.StagingQuota > 0 && in.Size > u.cfg.StagingQuota-staged: // no overflow
 		f.Status, f.RejectReason = domain.FileRejected,
 			"over the space allowed for files waiting to be backed up; back up your other uploads first"
 	}
@@ -238,6 +252,8 @@ func errClosed(up domain.Upload) error {
 // the bytes already received. After an interruption, read the file's received
 // count with Get and continue from there.
 func (u *Uploads) WriteChunk(ctx context.Context, p domain.Principal, uploadID, fileID string, offset int64, body io.Reader) (domain.UploadFile, error) {
+	unlockUpload := u.uploadLocks.RLock(uploadID)
+	defer unlockUpload()
 	unlock := u.fileLocks.Lock(fileID)
 	defer unlock()
 	up, err := u.get(ctx, p, uploadID)
@@ -405,6 +421,15 @@ func (u *Uploads) Sweep(ctx context.Context) error {
 			u.log.Error("expire upload", "upload_id", up.ID, "err", err)
 		}
 	}
+	finished, err := u.store.FinishedUploads(ctx)
+	if err != nil {
+		return err
+	}
+	for _, up := range finished {
+		unlock := u.uploadLocks.Lock(up.ID)
+		u.finish(ctx, up.UserID, up.ID, u.stagingDir(up.ID))
+		unlock()
+	}
 	stalled, err := u.store.StalledUploads(ctx)
 	if err != nil {
 		return err
@@ -416,6 +441,30 @@ func (u *Uploads) Sweep(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// claim makes sure the upload is committed to this job before the job touches it.
+// Commit creates the job before it marks the upload, so the job may start first:
+// the exclusive lock waits for Commit to finish. If the server stopped between
+// the two steps, the upload is still open with no job: the job adopts it.
+func (u *Uploads) claim(ctx context.Context, userID, uploadID, jobID string) (domain.Upload, error) {
+	unlock := u.uploadLocks.Lock(uploadID)
+	defer unlock()
+	up, err := u.store.GetUpload(ctx, userID, uploadID)
+	if err != nil {
+		return domain.Upload{}, fmt.Errorf("load upload: %w", err)
+	}
+	switch {
+	case up.Status == domain.UploadCommitted && up.JobID == jobID:
+		return up, nil
+	case up.Status == domain.UploadOpen && up.JobID == "":
+		if err := u.store.SetUploadStatus(ctx, userID, uploadID, domain.UploadOpen, domain.UploadCommitted, jobID); err != nil {
+			return domain.Upload{}, err
+		}
+		up.Status, up.JobID = domain.UploadCommitted, jobID
+		return up, nil
+	}
+	return domain.Upload{}, errors.New("this upload is not waiting for this job")
 }
 
 // UploadBackupJob backs up a committed upload into the user's repository.
@@ -448,15 +497,15 @@ func (j UploadBackupJob) Run(ctx context.Context, run jobs.Run) (out jobs.Outcom
 		return jobs.Outcome{}, fmt.Errorf("load upload: %w", err)
 	}
 	if params.DryRun {
+		// A dry run reads only complete files, which never change again, and
+		// moves or deletes nothing. It holds no lock while it runs, so a commit is
+		// not delayed by it; if the real backup finishes first and removes the
+		// staged files, the dry run reports them as unreadable.
 		if up.Status != domain.UploadOpen {
 			return jobs.Outcome{}, errors.New("this upload is no longer open")
 		}
-		// Nothing below moves or deletes staged files in a dry run, and the
-		// upload stays open; hold its lock so new chunks do not race the hashing.
-		unlock := u.uploadLocks.Lock(up.ID)
-		defer unlock()
-	} else if up.Status != domain.UploadCommitted || up.JobID != run.Job.ID {
-		return jobs.Outcome{}, errors.New("this upload is not waiting for this job")
+	} else if up, err = u.claim(ctx, userID, up.ID, run.Job.ID); err != nil {
+		return jobs.Outcome{}, err
 	}
 	defer func() {
 		if params.DryRun {
@@ -507,13 +556,41 @@ func (j UploadBackupJob) Run(ctx context.Context, run jobs.Run) (out jobs.Outcom
 	}
 
 	run.Report(jobs.Progress{Phase: "opening repository"})
-	archive, err := j.Repos.Open(ctx, userID, true)
+	// A dry run must not create the repository: without one, everything is new.
+	archive, err := j.Repos.Open(ctx, userID, !params.DryRun)
+	if params.DryRun && errors.Is(err, errNoRepository) {
+		return jobs.Outcome{
+			Result: map[string]any{
+				"dry_run": true, "mode": up.Mode, "device": up.DeviceName, "upload_id": up.ID,
+				"files": complete, "bytes": totalBytes, "files_new": complete, "files_changed": 0,
+				"files_unmodified": 0, "data_added": totalBytes,
+			},
+			Exclusions: exclusions,
+		}, nil
+	}
 	if err != nil {
 		return jobs.Outcome{}, err
 	}
+	// After a crash between the snapshot and the job's result, the upload is
+	// committed again: reuse the snapshot its tag points to instead of a second one.
+	tag := "wub:upload=" + up.ID
+	if !params.DryRun {
+		if snaps, err := archive.Snapshots(ctx); err == nil {
+			for _, s := range snaps {
+				if slices.Contains(s.Tags, tag) {
+					u.finish(context.WithoutCancel(ctx), userID, up.ID, dir)
+					return jobs.Outcome{
+						Result: map[string]any{"mode": up.Mode, "snapshot_id": s.ID, "device": up.DeviceName,
+							"upload_id": up.ID, "recovered": true},
+						Exclusions: exclusions,
+					}, nil
+				}
+			}
+		}
+	}
 	res, err := archive.Backup(ctx, dir, restic.BackupOptions{
 		Host:   up.DeviceName,
-		Tags:   []string{"wub:source=browser", "wub:upload=" + up.ID},
+		Tags:   []string{"wub:source=browser", tag},
 		DryRun: params.DryRun,
 	}, func(s restic.Status) {
 		run.Report(jobs.Progress{Phase: "backing up", Done: s.FilesDone, Total: s.TotalFiles, Unit: "files",
@@ -541,12 +618,7 @@ func (j UploadBackupJob) Run(ctx context.Context, run jobs.Run) (out jobs.Outcom
 
 	// The snapshot exists: from here on, failures are logged, not returned.
 	bg := context.WithoutCancel(ctx)
-	if err := u.store.SetUploadStatus(bg, userID, up.ID, domain.UploadCommitted, domain.UploadDone, ""); err != nil {
-		u.log.Error("mark upload done", "upload_id", up.ID, "err", err)
-	}
-	if err := os.RemoveAll(dir); err != nil {
-		u.log.Error("remove staged files", "upload_id", up.ID, "err", err)
-	}
+	u.finish(bg, userID, up.ID, dir)
 	if err := j.Repos.UpdateSize(bg, userID); err != nil {
 		u.log.Error("update repository size", "user_id", userID, "err", err)
 	}
@@ -595,11 +667,18 @@ func (j UploadBackupJob) runPlain(ctx context.Context, run jobs.Run, up domain.U
 	}
 	u := j.Uploads
 	bg := context.WithoutCancel(ctx)
-	if err := u.store.SetUploadStatus(bg, up.UserID, up.ID, domain.UploadCommitted, domain.UploadDone, ""); err != nil {
-		u.log.Error("mark upload done", "upload_id", up.ID, "err", err)
+	u.finish(bg, up.UserID, up.ID, dir)
+	return jobs.Outcome{Result: result, Exclusions: exclusions}, nil
+}
+
+// finish marks a stored upload done, then deletes its staged files. If the mark
+// fails, the files are kept: Sweep finishes the job later (see doneUploads).
+func (u *Uploads) finish(ctx context.Context, userID, uploadID, dir string) {
+	if err := u.store.SetUploadStatus(ctx, userID, uploadID, domain.UploadCommitted, domain.UploadDone, ""); err != nil {
+		u.log.Error("mark upload done; staged files kept", "upload_id", uploadID, "err", err)
+		return
 	}
 	if err := os.RemoveAll(dir); err != nil {
-		u.log.Error("remove staged files", "upload_id", up.ID, "err", err)
+		u.log.Error("remove staged files", "upload_id", uploadID, "err", err)
 	}
-	return jobs.Outcome{Result: result, Exclusions: exclusions}, nil
 }

@@ -30,14 +30,21 @@ type CreateUserInput struct {
 	IsAdmin  bool
 }
 
-// CreateUser adds an account. actor must be an administrator; pass nil only from
-// trusted entry points such as the create-admin command.
-func (a *Accounts) CreateUser(ctx context.Context, actor *domain.Principal, in CreateUserInput) (domain.User, error) {
-	if actor != nil {
-		if err := requireAdmin(*actor); err != nil {
-			return domain.User{}, err
-		}
+// CreateUser adds an account on behalf of actor, who must be an administrator.
+func (a *Accounts) CreateUser(ctx context.Context, actor domain.Principal, in CreateUserInput) (domain.User, error) {
+	if err := requireAdmin(actor); err != nil {
+		return domain.User{}, err
 	}
+	return a.createUser(ctx, in, actor.User.ID)
+}
+
+// CreateUserFromConsole adds an account for the server's operator, who runs the
+// create-admin command on the server itself. It is not reachable over the API.
+func (a *Accounts) CreateUserFromConsole(ctx context.Context, in CreateUserInput) (domain.User, error) {
+	return a.createUser(ctx, in, "console")
+}
+
+func (a *Accounts) createUser(ctx context.Context, in CreateUserInput, by string) (domain.User, error) {
 	email, err := domain.NormalizeEmail(in.Email)
 	if err != nil {
 		return domain.User{}, domain.Invalid("invalid_request", "Enter a valid email address, such as name@example.com.")
@@ -55,10 +62,6 @@ func (a *Accounts) CreateUser(ctx context.Context, actor *domain.Principal, in C
 	}
 	if err != nil {
 		return domain.User{}, err
-	}
-	by := "cli"
-	if actor != nil {
-		by = actor.User.ID
 	}
 	a.log.Info("user created", "user_id", u.ID, "by", by)
 	return u, nil
@@ -102,35 +105,16 @@ func (a *Accounts) UpdateUser(ctx context.Context, actor domain.Principal, id st
 		}
 	}
 
-	if in.IsAdmin != nil {
-		if err := a.users.SetAdmin(ctx, id, *in.IsAdmin); err != nil {
-			return domain.User{}, err
-		}
+	ch := domain.UserChange{IsAdmin: in.IsAdmin, Disabled: in.Disabled, PasswordHash: hash,
+		ResetTOTP: in.ResetTOTP, EndSessions: hash != "" || disabling}
+	if id == actor.User.ID {
+		ch.KeepSession = actor.Credential.ID
 	}
-	if in.Disabled != nil {
-		if err := a.users.SetDisabled(ctx, id, *in.Disabled); err != nil {
-			return domain.User{}, err
-		}
+	if err := a.users.ApplyUserChange(ctx, id, ch); err != nil {
+		return domain.User{}, userChangeError(err)
 	}
-	if hash != "" {
-		if err := a.users.SetPassword(ctx, id, hash); err != nil {
-			return domain.User{}, err
-		}
-	}
-	if in.ResetTOTP && a.mfa != nil {
-		if err := a.mfa.DisableTOTP(ctx, id); err != nil {
-			return domain.User{}, err
-		}
+	if in.ResetTOTP {
 		a.log.Info("two-factor authentication reset", "user_id", id, "by", actor.User.ID)
-	}
-	if hash != "" || disabling {
-		keep := ""
-		if id == actor.User.ID {
-			keep = actor.Credential.ID
-		}
-		if err := a.creds.DeleteSessions(ctx, id, keep); err != nil {
-			return domain.User{}, err
-		}
 	}
 	a.log.Info("user updated", "user_id", id, "by", actor.User.ID)
 	return a.users.UserByID(ctx, id)
@@ -144,10 +128,8 @@ func (a *Accounts) DeleteUser(ctx context.Context, actor domain.Principal, id st
 	if id == actor.User.ID {
 		return errSelfLockout
 	}
-	if err := a.users.DeleteUser(ctx, id); errors.Is(err, domain.ErrNotFound) {
-		return domain.NotFound("There is no user with this id.")
-	} else if err != nil {
-		return err
+	if err := a.users.DeleteUser(ctx, id); err != nil {
+		return userChangeError(err)
 	}
 	a.log.Info("user deleted", "user_id", id, "by", actor.User.ID)
 	// The account is gone already; leftover files are logged, not returned, so the
@@ -158,4 +140,14 @@ func (a *Accounts) DeleteUser(ctx context.Context, actor domain.Principal, id st
 		}
 	}
 	return nil
+}
+
+func userChangeError(err error) error {
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return domain.NotFound("There is no user with this id.")
+	case errors.Is(err, domain.ErrLastAdmin):
+		return domain.Conflict("last_admin", "The server must keep at least one active administrator.")
+	}
+	return err
 }

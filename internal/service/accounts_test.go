@@ -14,7 +14,10 @@ import (
 
 // fakeUsers and fakeCreds are in-memory repositories, enough to test the service
 // logic without SQLite.
-type fakeUsers struct{ byID map[string]domain.User }
+type fakeUsers struct {
+	byID  map[string]domain.User
+	creds *fakeCreds // records sessions ended by ApplyUserChange
+}
 
 func (f *fakeUsers) CreateUser(_ context.Context, email, hash string, admin bool) (domain.User, error) {
 	for _, u := range f.byID {
@@ -57,20 +60,26 @@ func (f *fakeUsers) update(id string, fn func(*domain.User)) error {
 	f.byID[id] = u
 	return nil
 }
-func (f *fakeUsers) SetPassword(_ context.Context, id, h string) error {
-	return f.update(id, func(u *domain.User) { u.PasswordHash = h })
-}
-func (f *fakeUsers) SetAdmin(_ context.Context, id string, a bool) error {
-	return f.update(id, func(u *domain.User) { u.IsAdmin = a })
-}
-func (f *fakeUsers) SetDisabled(_ context.Context, id string, d bool) error {
-	return f.update(id, func(u *domain.User) {
-		u.DisabledAt = nil
-		if d {
-			t := time.Now()
-			u.DisabledAt = &t
+func (f *fakeUsers) ApplyUserChange(_ context.Context, id string, ch domain.UserChange) error {
+	err := f.update(id, func(u *domain.User) {
+		if ch.IsAdmin != nil {
+			u.IsAdmin = *ch.IsAdmin
+		}
+		if ch.Disabled != nil {
+			u.DisabledAt = nil
+			if *ch.Disabled {
+				t := time.Now()
+				u.DisabledAt = &t
+			}
+		}
+		if ch.PasswordHash != "" {
+			u.PasswordHash = ch.PasswordHash
 		}
 	})
+	if err == nil && ch.EndSessions && f.creds != nil {
+		f.creds.sessionsDeleted = append(f.creds.sessionsDeleted, id)
+	}
+	return err
 }
 func (f *fakeUsers) DeleteUser(_ context.Context, id string) error {
 	if _, ok := f.byID[id]; !ok {
@@ -90,10 +99,6 @@ func (f *fakeCreds) CreateCredential(_ context.Context, userID, kind, name, _ st
 	f.created++
 	return domain.Credential{ID: "c", UserID: userID, Kind: kind, Name: name, ExpiresAt: exp}, nil
 }
-func (f *fakeCreds) DeleteSessions(_ context.Context, userID, _ string) error {
-	f.sessionsDeleted = append(f.sessionsDeleted, userID)
-	return nil
-}
 
 type removerFunc func(string) error
 
@@ -102,6 +107,7 @@ func (r removerFunc) RemoveUserData(_ context.Context, id string) error { return
 func newTestAccounts(t *testing.T) (*Accounts, *fakeUsers, *fakeCreds) {
 	users := &fakeUsers{byID: map[string]domain.User{}}
 	creds := &fakeCreds{}
+	users.creds = creds
 	a := NewAccounts(AccountsDeps{Users: users, Creds: creds}, AccountsConfig{SessionTTL: time.Hour, MaxLoginFails: 2},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	return a, users, creds
@@ -134,18 +140,18 @@ func TestLoginThrottlesUnknownAccountsToo(t *testing.T) {
 func TestAdminRulesAndUserDataRemoval(t *testing.T) {
 	a, users, creds := newTestAccounts(t)
 	ctx := context.Background()
-	admin, err := a.CreateUser(ctx, nil, CreateUserInput{Email: "admin@example.com", Password: "admin password 1", IsAdmin: true})
+	admin, err := a.CreateUserFromConsole(ctx, CreateUserInput{Email: "admin@example.com", Password: "admin password 1", IsAdmin: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, _ := a.CreateUser(ctx, nil, CreateUserInput{Email: "g@example.com", Password: "giulia password 1"})
+	g, _ := a.CreateUserFromConsole(ctx, CreateUserInput{Email: "g@example.com", Password: "giulia password 1"})
 	actor := domain.Principal{User: admin}
 	plain := domain.Principal{User: g}
 
-	if _, err := a.CreateUser(ctx, &plain, CreateUserInput{Email: "x@example.com", Password: "x password 12345"}); kindOf(err) != domain.KindForbidden {
+	if _, err := a.CreateUser(ctx, plain, CreateUserInput{Email: "x@example.com", Password: "x password 12345"}); kindOf(err) != domain.KindForbidden {
 		t.Fatalf("non-admin created a user: %v", err)
 	}
-	if _, err := a.CreateUser(ctx, &actor, CreateUserInput{Email: "g@example.com", Password: "giulia password 1"}); kindOf(err) != domain.KindConflict {
+	if _, err := a.CreateUser(ctx, actor, CreateUserInput{Email: "g@example.com", Password: "giulia password 1"}); kindOf(err) != domain.KindConflict {
 		t.Fatalf("duplicate: %v", err)
 	}
 	no := false

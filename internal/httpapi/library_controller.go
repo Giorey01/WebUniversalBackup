@@ -46,7 +46,8 @@ func (c *libraryController) plan(w http.ResponseWriter, r *http.Request) {
 			SHA256     string     `json:"sha256"`
 		} `json:"files"`
 	}
-	if !decodeJSON(w, r, &req) {
+	// Up to 100000 files of metadata: far more than the usual 1 MiB.
+	if !decodeJSONLimit(w, r, &req, 32<<20) {
 		return
 	}
 	files := make([]service.PlanFile, len(req.Files))

@@ -8,7 +8,7 @@ import (
 // accountController manages the signed-in user's own password, sessions and API tokens.
 type accountController struct {
 	srv      *Server
-	accounts AccountService
+	accounts SelfService
 }
 
 func (c *accountController) routes() []Route {

@@ -51,13 +51,17 @@ func VerifyPassword(pw, encoded string) (bool, error) {
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &mem, &t, &p); err != nil {
 		return false, errBadHash
 	}
+	// A tampered hash must not make one sign-in cost gigabytes or minutes.
+	if mem < 8*1024 || mem > 1024*1024 || t < 1 || t > 10 || p < 1 || p > 16 {
+		return false, errBadHash
+	}
 	b64 := base64.RawStdEncoding
 	salt, err := b64.DecodeString(parts[4])
 	if err != nil {
 		return false, errBadHash
 	}
 	want, err := b64.DecodeString(parts[5])
-	if err != nil {
+	if err != nil || len(salt) < 8 || len(salt) > 64 || len(want) < 16 || len(want) > 64 {
 		return false, errBadHash
 	}
 	got := argon2.IDKey([]byte(pw), salt, t, mem, p, uint32(len(want)))

@@ -115,6 +115,10 @@ func serve() error {
 	accounts.OnUserDeleted(repos)
 	snapshots := service.NewSnapshots(repos)
 	library := service.NewLibrary(st, cfg.LibraryDir, log)
+	// Before any job runs: finish or undo plain imports a crash interrupted.
+	if err := library.Recover(ctx); err != nil {
+		return fmt.Errorf("recover library imports: %w", err)
+	}
 	accounts.OnUserDeleted(library)
 
 	jm := jobs.NewManager(st, log, cfg.Workers)
@@ -203,7 +207,7 @@ func createAdmin(args []string) error {
 	defer st.Close()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	accounts := service.NewAccounts(service.AccountsDeps{Users: st, Creds: st}, service.AccountsConfig{SessionTTL: cfg.SessionTTL}, log)
-	u, err := accounts.CreateUser(ctx, nil, service.CreateUserInput{Email: *emailFlag, Password: password, IsAdmin: true})
+	u, err := accounts.CreateUserFromConsole(ctx, service.CreateUserInput{Email: *emailFlag, Password: password, IsAdmin: true})
 	if e, ok := domain.AsError(err); ok {
 		return errors.New(e.Message)
 	} else if err != nil {

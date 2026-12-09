@@ -79,3 +79,16 @@ type TOTP struct {
 }
 
 func (t TOTP) Enabled() bool { return t.EnabledAt != nil }
+
+// UserChange is a set of account changes applied together, in one transaction.
+type UserChange struct {
+	IsAdmin      *bool
+	Disabled     *bool
+	PasswordHash string // empty: unchanged
+	ResetTOTP    bool   // turn off two-factor authentication and drop recovery codes
+	EndSessions  bool   // end the user's sessions, except KeepSession
+	KeepSession  string
+}
+
+// ErrLastAdmin is returned by stores when a change would leave no active administrator.
+var ErrLastAdmin = errors.New("no active administrator would be left")

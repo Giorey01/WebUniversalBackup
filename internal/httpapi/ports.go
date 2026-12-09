@@ -14,28 +14,49 @@ import (
 // The interfaces below are what the controllers need from the service layer.
 // service.Accounts and jobs.Manager implement them; tests may use fakes.
 
-type AccountService interface {
-	Login(ctx context.Context, in service.LoginInput) (service.LoginResult, error)
+// Account interfaces, one per consumer. service.Accounts implements all of them;
+// AccountService is their union, for wiring.
+
+// Authenticator resolves the bearer secret of a request (requireAuth).
+type Authenticator interface {
 	Authenticate(ctx context.Context, secret string) (domain.Principal, error)
+}
+
+// SignInService is what authController needs: setup, sign-in and sign-out.
+type SignInService interface {
+	Login(ctx context.Context, in service.LoginInput) (service.LoginResult, error)
 	Logout(ctx context.Context, p domain.Principal) error
 	NeedsSetup(ctx context.Context) (bool, error)
 	Setup(ctx context.Context, email, password string) (service.LoginResult, error)
+}
+
+// SelfService is what accountController needs: a user managing their own account.
+type SelfService interface {
 	ChangePassword(ctx context.Context, p domain.Principal, current, next, clientIP string) error
 	ListSessions(ctx context.Context, p domain.Principal) ([]domain.Credential, error)
 	EndSession(ctx context.Context, p domain.Principal, id string) error
 	ListTokens(ctx context.Context, p domain.Principal) ([]domain.Credential, error)
 	CreateToken(ctx context.Context, p domain.Principal, name string, expiresInDays *int) (service.NewToken, error)
 	RevokeToken(ctx context.Context, p domain.Principal, id string) error
-
 	BeginTOTP(ctx context.Context, p domain.Principal, password, clientIP string) (service.TOTPSetup, error)
 	ConfirmTOTP(ctx context.Context, p domain.Principal, code string) ([]string, error)
 	DisableTOTP(ctx context.Context, p domain.Principal, password, totpCode, recoveryCode, clientIP string) error
 	TOTPStatus(ctx context.Context, p domain.Principal) (enabled bool, recoveryCodesLeft int, err error)
+}
 
+// UserAdminService is what userController needs: administrators managing users.
+type UserAdminService interface {
 	ListUsers(ctx context.Context, actor domain.Principal) ([]domain.User, error)
-	CreateUser(ctx context.Context, actor *domain.Principal, in service.CreateUserInput) (domain.User, error)
+	CreateUser(ctx context.Context, actor domain.Principal, in service.CreateUserInput) (domain.User, error)
 	UpdateUser(ctx context.Context, actor domain.Principal, id string, in service.UpdateUserInput) (domain.User, error)
 	DeleteUser(ctx context.Context, actor domain.Principal, id string) error
+}
+
+type AccountService interface {
+	Authenticator
+	SignInService
+	SelfService
+	UserAdminService
 }
 
 type JobService interface {

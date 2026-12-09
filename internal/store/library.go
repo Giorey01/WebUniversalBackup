@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/giorey01/webuniversalbackup/internal/domain"
 )
@@ -74,8 +75,9 @@ func (s *Store) AllLibraryFiles(ctx context.Context, userID, device string) ([]d
 	return out, rows.Err()
 }
 
-// SaveLibraryFile records a file stored in the library. When old is not nil, the
-// previous copy was moved to old.StoredPath and is recorded as a version.
+// SaveLibraryFile records a file stored in the library and clears its pending
+// import, in one transaction. When old is not nil, the previous copy was kept at
+// old.StoredPath and is recorded as a version.
 func (s *Store) SaveLibraryFile(ctx context.Context, f domain.LibraryFile, old *domain.LibraryVersion) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -83,17 +85,15 @@ func (s *Store) SaveLibraryFile(ctx context.Context, f domain.LibraryFile, old *
 	}
 	defer tx.Rollback()
 	ts := now()
+	bump := 0
 	if old != nil {
+		bump = 1
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO library_versions (user_id, device, path, stored_path, size, mtime, sha256, archived_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			old.UserID, old.Device, old.Path, old.StoredPath, old.Size, formatTime(old.ModTime), old.SHA256, ts); err != nil {
 			return err
 		}
-	}
-	bump := 0
-	if old != nil {
-		bump = 1
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO library_files (user_id, device, path, size, mtime, sha256, created_at, updated_at, versions)
@@ -104,7 +104,69 @@ func (s *Store) SaveLibraryFile(ctx context.Context, f domain.LibraryFile, old *
 		f.UserID, f.Device, f.Path, f.Size, formatTime(f.ModTime), f.SHA256, ts, ts, bump, bump); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM library_pending WHERE user_id = ? AND device = ? AND path = ?`,
+		f.UserID, f.Device, f.Path); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// BeginLibraryImport records an import about to move files. It replaces a stale
+// record for the same file, which the caller must have resolved first.
+func (s *Store) BeginLibraryImport(ctx context.Context, op domain.LibraryPending) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT OR REPLACE INTO library_pending (user_id, device, path, size, mtime, sha256, temp_path,
+			version_path, old_size, old_mtime, old_sha256, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		op.UserID, op.Device, op.Path, op.Size, formatTime(op.ModTime), op.SHA256, op.TempPath,
+		op.VersionPath, op.OldSize, formatTimeOrEmpty(op.OldModTime), op.OldSHA256, now())
+	return err
+}
+
+// PendingLibraryImports lists unfinished imports of a device, or of every device
+// of every user when userID is empty.
+func (s *Store) PendingLibraryImports(ctx context.Context, userID, device string) ([]domain.LibraryPending, error) {
+	q := `SELECT user_id, device, path, size, mtime, sha256, temp_path, version_path, old_size, old_mtime, old_sha256
+		FROM library_pending`
+	var args []any
+	if userID != "" {
+		q += ` WHERE user_id = ? AND device = ?`
+		args = append(args, userID, device)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY user_id, device, path`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.LibraryPending
+	for rows.Next() {
+		var op domain.LibraryPending
+		var mtime, oldMtime string
+		if err := rows.Scan(&op.UserID, &op.Device, &op.Path, &op.Size, &mtime, &op.SHA256, &op.TempPath,
+			&op.VersionPath, &op.OldSize, &oldMtime, &op.OldSHA256); err != nil {
+			return nil, err
+		}
+		op.ModTime = parseTime(mtime)
+		if oldMtime != "" {
+			op.OldModTime = parseTime(oldMtime)
+		}
+		out = append(out, op)
+	}
+	return out, rows.Err()
+}
+
+// DropLibraryImport forgets an import that was undone.
+func (s *Store) DropLibraryImport(ctx context.Context, userID, device, path string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM library_pending WHERE user_id = ? AND device = ? AND path = ?`,
+		userID, device, path)
+	return err
+}
+
+func formatTimeOrEmpty(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return formatTime(t)
 }
 
 // LibraryDevices summarizes the user's device folders.

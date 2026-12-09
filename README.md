@@ -171,6 +171,13 @@ perdere dati.
   script inline né risorse esterne.
 - Il container gira come utente non root, con filesystem in sola lettura e nessuna capability.
 
+Cosa **non** protegge (dettagli e modello delle minacce in [`docs/architecture.md`](docs/architecture.md)):
+
+- I file appena caricati restano in chiaro in `staging/` finché il backup non parte.
+- Le copie semplici non sono cifrate dall'applicazione: usa un disco cifrato se serve.
+- Non è cifratura end-to-end: chi amministra il server ha la master key.
+- Finché non esiste il primo amministratore, chiunque raggiunga il server può crearlo.
+
 ## Sviluppo
 
 ```bash
@@ -184,7 +191,8 @@ npm run dev                         # webapp su :5173, API verso :8080
 npm run build                       # build in web/dist, incorporata nel binario Go
 ```
 
-Struttura del backend (dettagli in `CLAUDE.md`):
+Struttura del backend (dettagli in `CLAUDE.md` e `docs/architecture.md`, con
+stati degli upload, confini transazionali e protocollo di importazione):
 
 | Pacchetto | Ruolo |
 |---|---|

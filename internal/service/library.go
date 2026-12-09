@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/giorey01/webuniversalbackup/internal/domain"
@@ -27,6 +28,9 @@ type LibraryStore interface {
 	LibraryFiles(ctx context.Context, userID, device string, paths []string) (map[string]domain.LibraryFile, error)
 	AllLibraryFiles(ctx context.Context, userID, device string) ([]domain.LibraryFile, error)
 	SaveLibraryFile(ctx context.Context, f domain.LibraryFile, old *domain.LibraryVersion) error
+	BeginLibraryImport(ctx context.Context, op domain.LibraryPending) error
+	PendingLibraryImports(ctx context.Context, userID, device string) ([]domain.LibraryPending, error)
+	DropLibraryImport(ctx context.Context, userID, device, path string) error
 	LibraryDevices(ctx context.Context, userID string) ([]domain.LibraryDevice, error)
 	LibraryVersions(ctx context.Context, userID, device, path string) ([]domain.LibraryVersion, error)
 }
@@ -38,10 +42,23 @@ const metaDir = ".wub"
 // Library is plain storage: files kept as they are, one folder per device, never
 // deleted. When a file changes, its old copy moves to .wub/versions. Every device
 // folder has .wub/MANIFEST.sha256, checkable with `sha256sum -c`.
+//
+// Storing a file never relies on rename across filesystems (the library may be
+// on another disk than the staging area) and never loses the only copy:
+//
+//  1. copy the staged file to .wub/tmp in the device folder, hashing it, and fsync;
+//  2. record the import in library_pending;
+//  3. keep the previous copy at its version path (hard link, or copy);
+//  4. rename the new copy over the file (atomic: same folder tree, same disk);
+//  5. record the file (and version) and clear library_pending in one transaction.
+//
+// Recover finishes or undoes imports interrupted between 2 and 5. The staged
+// file is deleted only after the whole upload is recorded as done.
 type Library struct {
-	store LibraryStore
-	root  string
-	log   *slog.Logger
+	store   LibraryStore
+	root    string
+	log     *slog.Logger
+	devices keyedMutex // one import or recovery at a time per user and device
 }
 
 func NewLibrary(store LibraryStore, root string, log *slog.Logger) *Library {
@@ -183,6 +200,13 @@ func (l *Library) Import(ctx context.Context, userID, device, stagingDir string,
 	if err != nil {
 		return ImportResult{}, err
 	}
+	unlock := l.devices.Lock(userID + "/" + device)
+	defer unlock()
+	if !dryRun {
+		if err := l.recoverDevice(ctx, userID, device); err != nil {
+			return ImportResult{}, fmt.Errorf("recover interrupted imports: %w", err)
+		}
+	}
 	paths := make([]string, len(files))
 	var bytesTotal int64
 	for i, f := range files {
@@ -211,7 +235,7 @@ func (l *Library) Import(ctx context.Context, userID, device, stagingDir string,
 			if ctx.Err() != nil {
 				return ImportResult{}, ctx.Err()
 			}
-			res.Exclusions = append(res.Exclusions, domain.Exclusion{Item: "/" + f.Path, Reason: err.Error()})
+			res.Exclusions = append(res.Exclusions, domain.Exclusion{Item: "/" + f.Path, Reason: jobs.PublicMessage(err)})
 			continue
 		}
 		res.Items = append(res.Items, ImportItem{Path: f.Path, Action: action})
@@ -320,26 +344,258 @@ func (l *Library) importOne(ctx context.Context, userID, device, devDir, staging
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", fmt.Errorf("cannot be placed: a file exists where a folder is needed")
 	}
+	// 1. The new copy, next to its destination's folder tree and on its disk.
+	tmpRel, err := l.copyIn(ctx, devDir, src, sum, mtime)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", err
+	}
+	op := domain.LibraryPending{UserID: userID, Device: device, Path: f.Path, Size: size, ModTime: mtime,
+		SHA256: sum, TempPath: tmpRel}
 	var old *domain.LibraryVersion
 	if action == domain.ActionChanged {
-		stored := versionPath(f.Path, time.Now(), existing.SHA256)
-		abs := filepath.Join(devDir, filepath.FromSlash(stored))
-		if err := os.MkdirAll(filepath.Dir(abs), 0o700); err != nil {
-			return "", err
-		}
-		if err := os.Rename(dst, abs); err != nil {
-			return "", fmt.Errorf("cannot keep the previous copy: %v", err)
-		}
-		old = &domain.LibraryVersion{UserID: userID, Device: device, Path: f.Path, StoredPath: stored,
+		op.VersionPath = l.freeVersionPath(devDir, f.Path, existing.SHA256)
+		op.OldSize, op.OldModTime, op.OldSHA256 = existing.Size, existing.ModTime, existing.SHA256
+		old = &domain.LibraryVersion{UserID: userID, Device: device, Path: f.Path, StoredPath: op.VersionPath,
 			Size: existing.Size, ModTime: existing.ModTime, SHA256: existing.SHA256}
 	}
-	if err := os.Rename(src, dst); err != nil {
-		return "", fmt.Errorf("cannot be stored: %v", err)
+	// 2. From here on, a crash is repaired by Recover.
+	bg := context.WithoutCancel(ctx)
+	if err := l.store.BeginLibraryImport(bg, op); err != nil {
+		_ = os.Remove(filepath.Join(devDir, filepath.FromSlash(tmpRel)))
+		return "", err
 	}
-	if err := l.store.SaveLibraryFile(context.WithoutCancel(ctx), rec, old); err != nil {
+	fail := func(err error) (string, error) {
+		// Undo what can be undone now; Recover handles the rest after a crash.
+		if rerr := l.recoverOne(bg, devDir, op); rerr != nil {
+			l.log.Error("undo library import", "user_id", userID, "err", rerr)
+		}
+		return "", err
+	}
+	// 3. Keep the previous copy before anything replaces it.
+	if old != nil {
+		if err := keepCopy(filepath.Join(devDir, filepath.FromSlash(op.VersionPath)), dst); err != nil {
+			return fail(fmt.Errorf("cannot keep the previous copy"))
+		}
+	}
+	// 4. Atomic replace on the same disk.
+	if err := os.Rename(filepath.Join(devDir, filepath.FromSlash(tmpRel)), dst); err != nil {
+		return fail(fmt.Errorf("cannot be stored"))
+	}
+	syncDir(filepath.Dir(dst))
+	// 5. Record the result.
+	if err := l.store.SaveLibraryFile(bg, rec, old); err != nil {
+		// The file is in place and library_pending says so: Recover records it.
 		return "", err
 	}
 	return action, nil
+}
+
+const tmpDir = metaDir + "/tmp"
+
+// copyIn copies src into the device's .wub/tmp, checks it against sum, applies
+// mtime and syncs it to disk. It returns the copy's path relative to devDir.
+func (l *Library) copyIn(ctx context.Context, devDir, src, sum string, mtime time.Time) (string, error) {
+	dir := filepath.Join(devDir, filepath.FromSlash(tmpDir))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("cannot prepare the device folder")
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return "", fmt.Errorf("the uploaded copy cannot be read")
+	}
+	defer in.Close()
+	out, err := os.CreateTemp(dir, "import-*")
+	if err != nil {
+		return "", fmt.Errorf("cannot write to the library: %s", diskReason(err))
+	}
+	name := out.Name()
+	h := sha256.New()
+	_, err = io.Copy(io.MultiWriter(out, h), readerCtx{ctx, in})
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && hex.EncodeToString(h.Sum(nil)) != sum {
+		err = errors.New("the copy differs from the uploaded file")
+	}
+	if err == nil {
+		err = os.Chtimes(name, mtime, mtime)
+	}
+	if err != nil {
+		os.Remove(name)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("cannot write to the library: %s", diskReason(err))
+	}
+	rel, _ := filepath.Rel(devDir, name)
+	return filepath.ToSlash(rel), nil
+}
+
+// diskReason gives a short, file-name-free reason for a write error.
+func diskReason(err error) string {
+	switch {
+	case errors.Is(err, syscall.ENOSPC):
+		return "the disk is full"
+	case errors.Is(err, fs.ErrPermission):
+		return "permission denied"
+	default:
+		var e *fs.PathError
+		if errors.As(err, &e) {
+			return e.Err.Error()
+		}
+		return err.Error()
+	}
+}
+
+// keepCopy makes dst's current content available at ver: a hard link when the
+// filesystem allows it (no extra space), otherwise a synced copy.
+func keepCopy(ver, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(ver), 0o700); err != nil {
+		return err
+	}
+	if err := os.Link(dst, ver); err == nil {
+		syncDir(filepath.Dir(ver))
+		return nil
+	}
+	in, err := os.Open(dst)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp := ver + ".partial"
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if st, serr := in.Stat(); err == nil && serr == nil {
+		_ = os.Chtimes(tmp, st.ModTime(), st.ModTime())
+	}
+	if err == nil {
+		err = os.Rename(tmp, ver)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	syncDir(filepath.Dir(ver))
+	return nil
+}
+
+// syncDir makes a rename in dir durable. Errors are ignored: some filesystems
+// cannot sync directories, and the data itself is already synced.
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+}
+
+// freeVersionPath picks a version path for p that is not taken yet.
+func (l *Library) freeVersionPath(devDir, p, oldSum string) string {
+	at := time.Now()
+	for i := 0; ; i++ {
+		v := versionPath(p, at, oldSum)
+		if i > 0 {
+			ext := path.Ext(v)
+			v = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(v, ext), i, ext)
+		}
+		if _, err := os.Lstat(filepath.Join(devDir, filepath.FromSlash(v))); errors.Is(err, fs.ErrNotExist) {
+			return v
+		}
+	}
+}
+
+// Recover finishes or undoes every plain storage import a crash interrupted.
+// Call it at startup; imports also recover their own device first.
+func (l *Library) Recover(ctx context.Context) error {
+	ops, err := l.store.PendingLibraryImports(ctx, "", "")
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, op := range ops {
+		key := op.UserID + "/" + op.Device
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		unlock := l.devices.Lock(key)
+		err := l.recoverDevice(ctx, op.UserID, op.Device)
+		unlock()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// recoverDevice resolves the pending imports of one device. Hold its lock.
+func (l *Library) recoverDevice(ctx context.Context, userID, device string) error {
+	ops, err := l.store.PendingLibraryImports(ctx, userID, device)
+	if err != nil || len(ops) == 0 {
+		return err
+	}
+	devDir, err := l.deviceDir(userID, device)
+	if err != nil {
+		return err
+	}
+	for _, op := range ops {
+		if err := l.recoverOne(ctx, devDir, op); err != nil {
+			return err
+		}
+	}
+	l.log.Warn("recovered interrupted library imports", "user_id", userID, "count", len(ops))
+	return l.WriteManifest(ctx, userID, device)
+}
+
+// recoverOne looks at the files to tell how far an import got:
+//   - the file at its path has the new checksum: the rename happened, so record
+//     the result (with the version, if its copy exists);
+//   - otherwise the rename did not happen: the file still holds the old content,
+//     so drop the new copy and any version copy made of it, and forget the import.
+func (l *Library) recoverOne(ctx context.Context, devDir string, op domain.LibraryPending) error {
+	dst := filepath.Join(devDir, filepath.FromSlash(op.Path))
+	tmp := filepath.Join(devDir, filepath.FromSlash(op.TempPath))
+	ver := ""
+	if op.VersionPath != "" {
+		ver = filepath.Join(devDir, filepath.FromSlash(op.VersionPath))
+	}
+	if sum, _, err := hashFile(ctx, dst); err == nil && sum == op.SHA256 {
+		var old *domain.LibraryVersion
+		if ver != "" {
+			if vsum, _, err := hashFile(ctx, ver); err == nil && vsum == op.OldSHA256 {
+				old = &domain.LibraryVersion{UserID: op.UserID, Device: op.Device, Path: op.Path, StoredPath: op.VersionPath,
+					Size: op.OldSize, ModTime: op.OldModTime, SHA256: op.OldSHA256}
+			}
+		}
+		_ = os.Remove(tmp)
+		return l.store.SaveLibraryFile(ctx, domain.LibraryFile{UserID: op.UserID, Device: op.Device, Path: op.Path,
+			Size: op.Size, ModTime: op.ModTime, SHA256: op.SHA256}, old)
+	} else if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	_ = os.Remove(tmp)
+	if ver != "" {
+		// Remove the version copy only while the file still holds that content,
+		// so the old data always exists in at least one place.
+		if sum, _, err := hashFile(ctx, dst); err == nil && sum == op.OldSHA256 {
+			_ = os.Remove(ver)
+		}
+	}
+	return l.store.DropLibraryImport(ctx, op.UserID, op.Device, op.Path)
 }
 
 // versionPath is where an older copy of p goes, inside the device folder:

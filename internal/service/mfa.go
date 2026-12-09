@@ -76,9 +76,11 @@ func (a *Accounts) checkSecondFactor(ctx context.Context, user domain.User, totp
 // reauthenticate checks the password again before a sensitive change, throttled
 // like sign-in.
 func (a *Accounts) reauthenticate(p domain.Principal, password, ip string) error {
-	if err := a.checkThrottle(ip, p.User.Email); err != nil {
+	release, err := a.checkThrottle(ip, p.User.Email)
+	if err != nil {
 		return err
 	}
+	defer release()
 	ok, err := auth.VerifyPassword(password, p.User.PasswordHash)
 	if err != nil {
 		return err

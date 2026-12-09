@@ -19,9 +19,10 @@ type UserRepository interface {
 	UserByEmail(ctx context.Context, email string) (domain.User, error)
 	UserByID(ctx context.Context, id string) (domain.User, error)
 	ListUsers(ctx context.Context) ([]domain.User, error)
-	SetPassword(ctx context.Context, userID, hash string) error
-	SetAdmin(ctx context.Context, userID string, admin bool) error
-	SetDisabled(ctx context.Context, userID string, disabled bool) error
+	// ApplyUserChange applies all of a change or nothing; domain.ErrLastAdmin if it
+	// would leave no active administrator.
+	ApplyUserChange(ctx context.Context, userID string, ch domain.UserChange) error
+	// DeleteUser returns domain.ErrLastAdmin like ApplyUserChange.
 	DeleteUser(ctx context.Context, userID string) error
 	CountUsers(ctx context.Context) (int, error)
 	// CreateFirstAdmin succeeds only while there are no users (domain.ErrConflict otherwise).
@@ -124,9 +125,11 @@ func (a *Accounts) Login(ctx context.Context, in LoginInput) (LoginResult, error
 	if err != nil || in.Password == "" || len(in.Password) > 4*domain.MaxPasswordLength {
 		return LoginResult{}, domain.Invalid("invalid_request", "Send an email address and a password.")
 	}
-	if err := a.checkThrottle(in.ClientIP, email); err != nil {
+	release, err := a.checkThrottle(in.ClientIP, email)
+	if err != nil {
 		return LoginResult{}, err
 	}
+	defer release()
 	user, err := a.users.UserByEmail(ctx, email)
 	if errors.Is(err, domain.ErrNotFound) {
 		auth.BurnTime(in.Password) // same timing whether or not the account exists
@@ -162,17 +165,28 @@ func (a *Accounts) Login(ctx context.Context, in LoginInput) (LoginResult, error
 	return LoginResult{Token: secret, ExpiresAt: expires, User: user}, nil
 }
 
-func (a *Accounts) checkThrottle(ip, email string) error {
+// checkThrottle reserves an attempt on both limiters (per IP and per account).
+// The caller defers release, after recordFailure when the attempt failed.
+func (a *Accounts) checkThrottle(ip, email string) (release func(), err error) {
+	var releases []func()
+	release = func() {
+		for _, r := range releases {
+			r()
+		}
+	}
 	for _, l := range []struct {
 		lim *auth.LoginLimiter
 		key string
 	}{{a.ipLimiter, ip}, {a.acctLimiter, email}} {
-		if ok, wait := l.lim.Allowed(l.key); !ok {
-			return domain.TooManyRequests("too_many_attempts",
+		ok, wait, r := l.lim.Reserve(l.key)
+		if !ok {
+			release()
+			return func() {}, domain.TooManyRequests("too_many_attempts",
 				fmt.Sprintf("Too many failed sign-ins. Try again in %d minutes.", int(math.Ceil(wait.Minutes()))), wait)
 		}
+		releases = append(releases, r)
 	}
-	return nil
+	return release, nil
 }
 
 func (a *Accounts) recordFailure(ip, email string) {
@@ -214,9 +228,11 @@ func (a *Accounts) ChangePassword(ctx context.Context, p domain.Principal, curre
 	if err := domain.ValidatePassword(next); err != nil {
 		return err
 	}
-	if err := a.checkThrottle(clientIP, p.User.Email); err != nil {
+	release, err := a.checkThrottle(clientIP, p.User.Email)
+	if err != nil {
 		return err
 	}
+	defer release()
 	ok, err := auth.VerifyPassword(current, p.User.PasswordHash)
 	if err != nil {
 		return err
@@ -229,14 +245,13 @@ func (a *Accounts) ChangePassword(ctx context.Context, p domain.Principal, curre
 	if err != nil {
 		return err
 	}
-	if err := a.users.SetPassword(ctx, p.User.ID, hash); err != nil {
-		return err
-	}
 	keep := ""
 	if p.Credential.Kind == domain.CredentialSession {
 		keep = p.Credential.ID
 	}
-	if err := a.creds.DeleteSessions(ctx, p.User.ID, keep); err != nil {
+	// Password and session revocation together: never a new password with the
+	// old sessions still valid.
+	if err := a.users.ApplyUserChange(ctx, p.User.ID, domain.UserChange{PasswordHash: hash, EndSessions: true, KeepSession: keep}); err != nil {
 		return err
 	}
 	a.log.Info("password changed", "user_id", p.User.ID)

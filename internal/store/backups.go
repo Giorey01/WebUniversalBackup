@@ -146,6 +146,16 @@ func (s *Store) StalledUploads(ctx context.Context) ([]domain.Upload, error) {
 		domain.UploadCommitted, domain.JobFailed, domain.JobCanceled, domain.JobInterrupted)
 }
 
+// FinishedUploads lists uploads still committed although their job succeeded:
+// the job stored them but could not mark them done.
+func (s *Store) FinishedUploads(ctx context.Context) ([]domain.Upload, error) {
+	return s.queryUploads(ctx, `
+		SELECT u.id, u.user_id, u.status, u.device_name, u.mode, u.job_id, u.created_at, u.expires_at
+		FROM uploads u JOIN jobs j ON j.id = u.job_id
+		WHERE u.status = ? AND j.status IN (?, ?)`,
+		domain.UploadCommitted, domain.JobSucceeded, domain.JobSucceededWithExclusions)
+}
+
 func (s *Store) queryUploads(ctx context.Context, q string, args ...any) ([]domain.Upload, error) {
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {

@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -15,12 +17,23 @@ import (
 
 const maxJSONBody = 1 << 20
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
+// writeJSON encodes v before sending any header, so an encoding failure still
+// becomes a clean 500. A failure while writing (the client went away) cannot be
+// answered any more and is returned for the caller to ignore or log.
+func writeJSON(w http.ResponseWriter, status int, v any) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"code":"internal","message":"Internal error. The server log has the details."}}` + "\n"))
+		return fmt.Errorf("encode response: %w", err)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(v)
+	_, err := w.Write(buf.Bytes())
+	return err
 }
 
 type apiError struct {
@@ -75,31 +88,79 @@ func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error
 	writeError(w, http.StatusInternalServerError, "internal", "Internal error. The server log has the details.")
 }
 
-// decodeJSON reads a JSON object body into dst, rejecting unknown fields and trailing data.
+// decodeJSON reads a single JSON object of at most 1 MiB into dst, rejecting
+// unknown fields, null and trailing data.
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	if ct := r.Header.Get("Content-Type"); ct != "" && !strings.HasPrefix(ct, "application/json") {
-		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Send the body as application/json.")
-		return false
+	return decodeJSONLimit(w, r, dst, maxJSONBody)
+}
+
+// decodeJSONLimit is decodeJSON with an endpoint-specific size limit.
+func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+	if ct := r.Header.Get("Content-Type"); ct != "" {
+		if mt, _, err := mime.ParseMediaType(ct); err != nil || mt != "application/json" {
+			writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Send the body as application/json.")
+			return false
+		}
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody))
+	body := http.MaxBytesReader(w, r.Body, limit)
+	dec := json.NewDecoder(body)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
+	var raw json.RawMessage
+	err := dec.Decode(&raw)
+	if err == nil {
+		// A second value, even whitespace-separated, is an error: exactly one object.
+		if extra := dec.Decode(&struct{}{}); !errors.Is(extra, io.EOF) {
+			err = errTrailing
+		}
+	}
+	if err == nil && (len(raw) == 0 || raw[0] != '{') {
+		err = errNotObject
+	}
+	if err == nil {
+		inner := json.NewDecoder(bytes.NewReader(raw))
+		inner.DisallowUnknownFields()
+		err = inner.Decode(dst)
+	}
+	if err != nil {
 		var maxErr *http.MaxBytesError
-		switch {
-		case errors.As(err, &maxErr):
-			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "The request body is larger than 1 MiB.")
-		case errors.Is(err, io.EOF):
-			writeError(w, http.StatusBadRequest, "invalid_request", "The request body is empty; send a JSON object.")
-		default:
-			writeError(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("The request body is not valid: %v.", err))
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "too_large",
+				fmt.Sprintf("The request body is larger than %d bytes.", limit))
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid_request", "The request body is not valid: "+jsonProblem(err)+".")
 		}
 		return false
 	}
-	if dec.More() {
-		writeError(w, http.StatusBadRequest, "invalid_request", "The request body must contain a single JSON object.")
-		return false
-	}
 	return true
+}
+
+var (
+	errTrailing  = errors.New("the body must contain a single JSON object")
+	errNotObject = errors.New("the body must be a JSON object")
+)
+
+// jsonProblem describes a decoding error in terms of the client's input only.
+func jsonProblem(err error) string {
+	var syntax *json.SyntaxError
+	var typ *json.UnmarshalTypeError
+	switch {
+	case errors.Is(err, io.EOF):
+		return "it is empty; send a JSON object"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "it ends too early"
+	case errors.As(err, &syntax):
+		return fmt.Sprintf("malformed JSON at byte %d", syntax.Offset)
+	case errors.As(err, &typ):
+		if typ.Field != "" {
+			return fmt.Sprintf("field %q must be of type %s", typ.Field, typ.Type)
+		}
+		return fmt.Sprintf("expected %s", typ.Type)
+	case errors.Is(err, errTrailing), errors.Is(err, errNotObject):
+		return err.Error()
+	case strings.HasPrefix(err.Error(), "json: unknown field "):
+		return "unknown field " + strings.TrimPrefix(err.Error(), "json: unknown field ")
+	}
+	return "it cannot be read as the expected JSON object"
 }
 
 func timePtr(t *time.Time) *string {

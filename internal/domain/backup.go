@@ -121,3 +121,17 @@ const (
 	ActionChanged   = "changed"   // in the library with other content: the old copy becomes a version
 	ActionUnchanged = "unchanged" // already there: nothing to send
 )
+
+// LibraryPending is a plain storage import between its first file operation and
+// the database record of its result (see service.Library for the protocol).
+type LibraryPending struct {
+	UserID, Device, Path string
+	Size                 int64
+	ModTime              time.Time
+	SHA256               string
+	TempPath             string // the new copy, until renamed into place
+	VersionPath          string // where the previous copy is kept; empty for a new file
+	OldSize              int64
+	OldModTime           time.Time
+	OldSHA256            string
+}

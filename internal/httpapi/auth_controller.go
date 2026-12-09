@@ -10,7 +10,7 @@ import (
 // authController signs users in and out.
 type authController struct {
 	srv      *Server
-	accounts AccountService
+	accounts SignInService
 }
 
 func (c *authController) routes() []Route {

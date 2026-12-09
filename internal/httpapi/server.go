@@ -5,6 +5,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -53,8 +54,11 @@ type Route struct {
 
 type access int
 
+// The zero value is not a level: a route that forgets to declare one is refused
+// when the handler is built, instead of silently becoming public.
 const (
-	public access = iota
+	_ access = iota
+	public
 	signedIn
 	adminOnly
 	// enrolling routes stay open to signed-in users without two-factor
@@ -78,6 +82,7 @@ func (s *Server) Routes() []Route {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	for _, r := range s.Routes() {
+		mustHaveAccess(r)
 		var h http.Handler = r.Handler
 		if r.Auth != public {
 			h = s.requireAuth(h, r.Auth)
@@ -91,6 +96,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
 		if web == nil || !isRead || r.URL.Path == "/v1" || strings.HasPrefix(r.URL.Path, "/v1/") {
+			// The catch-all also gets known paths called with the wrong method:
+			// answer those with 405 and the methods that do exist.
+			if allowed := allowedMethods(mux, r); len(allowed) > 0 {
+				w.Header().Set("Allow", strings.Join(allowed, ", "))
+				writeError(w, http.StatusMethodNotAllowed, "method_not_allowed",
+					"This operation does not exist with this method. Allowed: "+strings.Join(allowed, ", ")+".")
+				return
+			}
 			writeError(w, http.StatusNotFound, "not_found", "There is no API operation at this path. See /v1/openapi.yaml.")
 			return
 		}
@@ -140,4 +153,24 @@ func (s *Server) clientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// allowedMethods lists the methods that have a route for r's path.
+func allowedMethods(mux *http.ServeMux, r *http.Request) []string {
+	var out []string
+	for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		probe := r.Clone(r.Context())
+		probe.Method = m
+		if _, pattern := mux.Handler(probe); pattern != "" && pattern != "/" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// mustHaveAccess stops startup on a route that declares no access level.
+func mustHaveAccess(r Route) {
+	if r.Auth < public || r.Auth > enrolling {
+		panic(fmt.Sprintf("route %s %s has no access level", r.Method, r.Path))
+	}
 }

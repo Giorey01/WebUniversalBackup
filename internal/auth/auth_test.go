@@ -44,3 +44,28 @@ func TestLoginLimiter(t *testing.T) {
 		t.Fatal("still blocked after window")
 	}
 }
+
+func TestLimiterCountsAttemptsInFlight(t *testing.T) {
+	l := NewLoginLimiter(3, time.Minute)
+	var releases []func()
+	for i := 0; i < 3; i++ {
+		ok, _, r := l.Reserve("ip")
+		if !ok {
+			t.Fatalf("attempt %d refused", i)
+		}
+		releases = append(releases, r)
+	}
+	// Three guesses are in progress: a fourth must wait, not race them.
+	if ok, wait, _ := l.Reserve("ip"); ok || wait <= 0 {
+		t.Fatalf("fourth parallel attempt allowed (wait %v)", wait)
+	}
+	for _, r := range releases {
+		r()
+		r() // a second call does nothing
+	}
+	if ok, _, r := l.Reserve("ip"); !ok {
+		t.Fatal("refused after successful attempts released")
+	} else {
+		r()
+	}
+}

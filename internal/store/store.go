@@ -8,13 +8,15 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/giorey01/webuniversalbackup/internal/domain"
 )
@@ -142,6 +144,13 @@ func parseNullTime(ns sql.NullString) *time.Time {
 	return &t
 }
 
+// isUniqueViolation reports a UNIQUE or PRIMARY KEY constraint failure, by the
+// driver's extended result code rather than by the message text.
 func isUniqueViolation(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+	var e *sqlite.Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	code := e.Code()
+	return code == sqlite3.SQLITE_CONSTRAINT_UNIQUE || code == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY
 }

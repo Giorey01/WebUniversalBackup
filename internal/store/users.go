@@ -39,27 +39,95 @@ func scanUser(row interface{ Scan(...any) error }) (domain.User, error) {
 }
 
 // SetPassword replaces a user's password hash.
-func (s *Store) SetPassword(ctx context.Context, userID, hash string) error {
-	return expectOne(s.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, userID))
-}
-
-func (s *Store) SetAdmin(ctx context.Context, userID string, admin bool) error {
-	return expectOne(s.db.ExecContext(ctx, `UPDATE users SET is_admin = ? WHERE id = ?`, admin, userID))
-}
-
-// SetDisabled disables or re-enables a user. Credentials of a disabled user are not
-// deleted, but Authenticate refuses them while the user stays disabled.
-func (s *Store) SetDisabled(ctx context.Context, userID string, disabled bool) error {
-	if disabled {
-		return expectOne(s.db.ExecContext(ctx,
-			`UPDATE users SET disabled_at = COALESCE(disabled_at, ?) WHERE id = ?`, now(), userID))
-	}
-	return expectOne(s.db.ExecContext(ctx, `UPDATE users SET disabled_at = NULL WHERE id = ?`, userID))
+// ApplyUserChange applies every part of ch or none. It refuses (domain.ErrLastAdmin)
+// a change or deletion that would leave the server without an active administrator,
+// checked inside the transaction so two concurrent changes cannot both pass.
+func (s *Store) ApplyUserChange(ctx context.Context, userID string, ch domain.UserChange) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		before, err := activeAdmins(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if ch.IsAdmin != nil {
+			if err := expectOne(tx.ExecContext(ctx, `UPDATE users SET is_admin = ? WHERE id = ?`, *ch.IsAdmin, userID)); err != nil {
+				return err
+			}
+		}
+		if ch.Disabled != nil {
+			q, args := `UPDATE users SET disabled_at = NULL WHERE id = ?`, []any{userID}
+			if *ch.Disabled {
+				q, args = `UPDATE users SET disabled_at = COALESCE(disabled_at, ?) WHERE id = ?`, []any{now(), userID}
+			}
+			if err := expectOne(tx.ExecContext(ctx, q, args...)); err != nil {
+				return err
+			}
+		}
+		if ch.PasswordHash != "" {
+			if err := expectOne(tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, ch.PasswordHash, userID)); err != nil {
+				return err
+			}
+		}
+		if ch.ResetTOTP {
+			for _, q := range []string{`DELETE FROM user_totp WHERE user_id = ?`, `DELETE FROM recovery_codes WHERE user_id = ?`} {
+				if _, err := tx.ExecContext(ctx, q, userID); err != nil {
+					return err
+				}
+			}
+		}
+		if ch.EndSessions {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM credentials WHERE user_id = ? AND kind = ? AND id != ?`,
+				userID, domain.CredentialSession, ch.KeepSession); err != nil {
+				return err
+			}
+		}
+		return keepsAnAdmin(ctx, tx, before)
+	})
 }
 
 // DeleteUser removes a user; credentials and jobs go with it (ON DELETE CASCADE).
 func (s *Store) DeleteUser(ctx context.Context, userID string) error {
-	return expectOne(s.db.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID))
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		before, err := activeAdmins(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := expectOne(tx.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, userID)); err != nil {
+			return err
+		}
+		return keepsAnAdmin(ctx, tx, before)
+	})
+}
+
+func activeAdmins(ctx context.Context, tx *sql.Tx) (int, error) {
+	var n int
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE is_admin = 1 AND disabled_at IS NULL`).Scan(&n)
+	return n, err
+}
+
+// keepsAnAdmin refuses a change that took the last active administrator away.
+// Changes that do not remove one (a password, a server still being set up) pass.
+func keepsAnAdmin(ctx context.Context, tx *sql.Tx, before int) error {
+	after, err := activeAdmins(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if before > 0 && after == 0 {
+		return domain.ErrLastAdmin
+	}
+	return nil
+}
+
+// inTx runs fn in a transaction, committed only if fn returns nil.
+func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func expectOne(res sql.Result, err error) error {

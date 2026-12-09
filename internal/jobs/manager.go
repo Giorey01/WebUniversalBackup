@@ -294,8 +294,8 @@ func (m *Manager) runJob(parent context.Context, job domain.Job) {
 		m.finish(job.ID, domain.JobCanceled, nil, "")
 		log.Info("job canceled")
 	case err != nil:
-		m.finish(job.ID, domain.JobFailed, nil, err.Error())
-		log.Warn("job failed", "err", err)
+		m.finish(job.ID, domain.JobFailed, nil, PublicMessage(err))
+		log.Warn("job failed", "err", logMessage(err))
 	default:
 		status := domain.JobSucceeded
 		result := map[string]any{}

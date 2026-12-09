@@ -12,11 +12,12 @@ type LoginLimiter struct {
 	max      int
 	window   time.Duration
 	failures map[string][]time.Time
+	inFlight map[string]int // attempts reserved and not finished yet
 	now      func() time.Time
 }
 
 func NewLoginLimiter(max int, window time.Duration) *LoginLimiter {
-	return &LoginLimiter{max: max, window: window, failures: map[string][]time.Time{}, now: time.Now}
+	return &LoginLimiter{max: max, window: window, failures: map[string][]time.Time{}, inFlight: map[string]int{}, now: time.Now}
 }
 
 func (l *LoginLimiter) prune(key string) []time.Time {
@@ -44,6 +45,34 @@ func (l *LoginLimiter) Allowed(key string) (bool, time.Duration) {
 		return true, 0
 	}
 	return false, fs[0].Add(l.window).Sub(l.now())
+}
+
+// Reserve is Allowed for attempts made in parallel: attempts in progress count
+// as failures until release is called, so N simultaneous guesses cannot all pass
+// a check made before any of them failed. Call release exactly once, after Fail
+// if the attempt failed.
+func (l *LoginLimiter) Reserve(key string) (ok bool, wait time.Duration, release func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	fs := l.prune(key)
+	if len(fs)+l.inFlight[key] >= l.max {
+		wait = l.window
+		if len(fs) > 0 {
+			wait = fs[0].Add(l.window).Sub(l.now())
+		}
+		return false, max(wait, time.Second), func() {}
+	}
+	l.inFlight[key]++
+	var once sync.Once
+	return true, 0, func() {
+		once.Do(func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if l.inFlight[key]--; l.inFlight[key] <= 0 {
+				delete(l.inFlight, key)
+			}
+		})
+	}
 }
 
 func (l *LoginLimiter) Fail(key string) {
