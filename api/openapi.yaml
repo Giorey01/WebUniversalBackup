@@ -1,0 +1,447 @@
+openapi: 3.1.0
+info:
+  title: WebUniversalBackup API
+  version: 0.1.0
+  description: |
+    Every feature of WebUniversalBackup is available through this API. The web app
+    and the desktop agent are clients of it like any other.
+
+    Authentication: send `Authorization: Bearer <token>`. A token comes from
+    `POST /v1/auth/login` (a session that expires) or `POST /v1/tokens` (a named
+    API token). Browsers may use the session cookie instead; with the cookie,
+    requests that change state must carry an `Origin` header matching the server.
+
+    Long work runs as jobs: create one with `POST /v1/jobs`, then read it with
+    `GET /v1/jobs/{id}` or follow it with `GET /v1/jobs/{id}/events`.
+servers:
+  - url: /
+security:
+  - bearer: []
+  - cookie: []
+
+paths:
+  /v1/health:
+    get:
+      operationId: getHealth
+      summary: Check that the server and its database answer
+      security: []
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          $ref: "#/components/responses/Error"
+
+  /v1/openapi.yaml:
+    get:
+      operationId: getOpenAPI
+      summary: This document
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI document
+          content:
+            application/yaml: {}
+
+  /v1/auth/login:
+    post:
+      operationId: login
+      summary: Sign in with email and password
+      description: |
+        Returns a session token and also sets it as an HttpOnly cookie.
+        After 5 failed attempts from the same address the endpoint answers 429
+        for 15 minutes.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /v1/auth/logout:
+    post:
+      operationId: logout
+      summary: End the current session
+      responses:
+        "204": { description: Signed out }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/me:
+    get:
+      operationId: getMe
+      summary: The signed-in user
+      responses:
+        "200":
+          description: The user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/tokens:
+    get:
+      operationId: listTokens
+      summary: List your API tokens
+      responses:
+        "200":
+          description: Your tokens, without their secrets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tokens]
+                properties:
+                  tokens:
+                    type: array
+                    items: { $ref: "#/components/schemas/APIToken" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createToken
+      summary: Create an API token
+      description: The secret is returned once, in this response only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTokenRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedToken" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/tokens/{id}:
+    delete:
+      operationId: deleteToken
+      summary: Revoke an API token
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/users:
+    get:
+      operationId: listUsers
+      summary: List users (admins only)
+      responses:
+        "200":
+          description: All users
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createUser
+      summary: Create a user (admins only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateUserRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/jobs:
+    get:
+      operationId: listJobs
+      summary: List your jobs, newest first
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: before
+          in: query
+          description: Return jobs older than this job id (pagination cursor).
+          schema: { type: string }
+      responses:
+        "200":
+          description: Jobs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobs]
+                properties:
+                  jobs:
+                    type: array
+                    items: { $ref: "#/components/schemas/Job" }
+                  next_before:
+                    type: string
+                    description: Pass as `before` to get the next page. Absent on the last page.
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createJob
+      summary: Start a job
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: |
+            Repeating a request with the same key returns the job it created
+            (with status 200) instead of starting a second one.
+          schema: { type: string, maxLength: 200 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateJobRequest" }
+      responses:
+        "200":
+          description: A job with this Idempotency-Key already existed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "202":
+          description: Queued
+          headers:
+            Location:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/jobs/{id}:
+    get:
+      operationId: getJob
+      summary: Read a job
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: The job
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/jobs/{id}/cancel:
+    post:
+      operationId: cancelJob
+      summary: Cancel a job
+      description: |
+        A queued job becomes `canceled` at once. A running job becomes `canceling`
+        and then `canceled` when its work stops. Canceling a finished job changes nothing.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: The job after the request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/jobs/{id}/events:
+    get:
+      operationId: followJob
+      summary: Follow a job with Server-Sent Events
+      description: |
+        Sends the job's current state at once as an event named `job`, then one
+        `job` event per change. The stream ends after the job reaches a final
+        status. A comment line is sent every 15 seconds to keep proxies open.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: Event stream. Each `data` line is a Job as JSON.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+    cookie:
+      type: apiKey
+      in: cookie
+      name: wub_session
+
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Stable machine-readable code, such as `invalid_request` or `not_found`.
+            message:
+              type: string
+              description: What went wrong and how to fix it.
+
+    Health:
+      type: object
+      required: [status, version]
+      properties:
+        status: { type: string, enum: [ok] }
+        version: { type: string }
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string }
+
+    LoginResponse:
+      type: object
+      required: [token, expires_at, user]
+      properties:
+        token: { type: string, description: Send as a Bearer token. }
+        expires_at: { type: string, format: date-time }
+        user: { $ref: "#/components/schemas/User" }
+
+    User:
+      type: object
+      required: [id, email, is_admin, created_at]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        is_admin: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    CreateUserRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 12, maxLength: 256 }
+        is_admin: { type: boolean, default: false }
+
+    APIToken:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+
+    CreateTokenRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        expires_in_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+          description: Omit for a token that does not expire.
+
+    CreatedToken:
+      allOf:
+        - $ref: "#/components/schemas/APIToken"
+        - type: object
+          required: [token]
+          properties:
+            token: { type: string, description: The secret. Shown only once. }
+
+    CreateJobRequest:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [diagnostics]
+          description: |
+            `diagnostics` checks that the server can run backups. More kinds
+            (device backups, uploads, restores) are added as they are built.
+        params:
+          type: object
+          description: Parameters for this kind. `diagnostics` takes none.
+
+    JobStatus:
+      type: string
+      enum: [queued, running, canceling, succeeded, succeeded_with_exclusions, failed, canceled, interrupted]
+      description: |
+        `succeeded_with_exclusions`: finished, but some items could not be included;
+        `result.exclusions` lists them. `interrupted`: the server stopped while the
+        job was running.
+
+    Progress:
+      type: object
+      properties:
+        phase: { type: string }
+        message: { type: string }
+        done: { type: integer }
+        total: { type: integer }
+        unit: { type: string }
+        bytes_done: { type: integer }
+        bytes_total: { type: integer }
+
+    Job:
+      type: object
+      required: [id, kind, status, params, progress, created_at, updated_at]
+      properties:
+        id: { type: string }
+        kind: { type: string }
+        status: { $ref: "#/components/schemas/JobStatus" }
+        params: { type: object }
+        progress: { $ref: "#/components/schemas/Progress" }
+        result:
+          type: object
+          description: Present when the job succeeded.
+        error:
+          type: string
+          description: Present when the job failed or was interrupted.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }

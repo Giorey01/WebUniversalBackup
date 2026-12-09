@@ -1,0 +1,20 @@
+# Caddy obtains and renews the HTTPS certificate for WUB_DOMAIN automatically.
+# The domain's DNS must point to this host and ports 80 and 443 must be reachable.
+{$WUB_DOMAIN} {
+	encode zstd gzip
+
+	# Uploads of phone backups will be large; the API enforces its own limits.
+	request_body {
+		max_size 0
+	}
+
+	reverse_proxy server:8080 {
+		# Server-Sent Events: send each event as soon as it is written.
+		flush_interval -1
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
