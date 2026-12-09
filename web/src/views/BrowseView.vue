@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api, unwrap, errorText, type Entry } from "../api/client";
 import { bytes, dateTime } from "../lib/format";
+import Icon from "../components/Icon.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -54,15 +55,15 @@ watch([id, device, path], load, { immediate: true });
 
 <template>
   <h1>{{ device ? "Copia semplice" : "Sfoglia il backup" }}</h1>
-  <p class="muted">
+  <p class="crumbs">
     <template v-for="(c, i) in crumbs" :key="c.path">
-      <span v-if="i"> / </span>
+      <span v-if="i" class="muted" aria-hidden="true">/</span>
       <RouterLink :to="{ query: { path: c.path } }">{{ c.name }}</RouterLink>
     </template>
   </p>
   <div class="row">
     <a class="button secondary" :href="downloadURL(path)" download>
-      Scarica {{ path === "/" ? "tutto" : "questa cartella" }} (zip)
+      <Icon name="download" :size="18" />Scarica {{ path === "/" ? "tutto" : "questa cartella" }} (zip)
     </a>
   </div>
   <p v-if="error" class="error">{{ error }}</p>
@@ -71,9 +72,14 @@ watch([id, device, path], load, { immediate: true });
     <tbody>
       <tr v-for="e in entries" :key="e.path">
         <td>
-          <button v-if="e.type === 'dir'" class="link" @click="open(e)">📁 {{ e.name }}</button>
-          <span v-else>{{ e.name }}</span>
-          <div class="muted">{{ dateTime(e.mtime) }}</div>
+          <div class="item">
+            <Icon :name="e.type === 'dir' ? 'folder' : 'file'" :size="20" />
+            <div class="item-body">
+              <button v-if="e.type === 'dir'" class="link" @click="open(e)">{{ e.name }}</button>
+              <span v-else class="item-title">{{ e.name }}</span>
+              <div class="muted mono">{{ dateTime(e.mtime) }}</div>
+            </div>
+          </div>
         </td>
         <td class="num">{{ e.type === "dir" ? "" : bytes(e.size) }}</td>
         <td class="num">

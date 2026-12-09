@@ -48,8 +48,8 @@ onMounted(() => load().catch((e) => (error.value = errorText(e))));
   <p v-if="msg" class="ok">{{ msg }}</p>
   <p v-if="error" class="error">{{ error }}</p>
   <div v-for="u in users" :key="u.id" class="card">
-    <strong>{{ u.email }}</strong>
-    <span v-if="u.is_admin" class="badge muted"> admin</span>
+    <div class="item-title">{{ u.email }}</div>
+    <span v-if="u.is_admin" class="badge"> admin</span>
     <span v-if="u.disabled" class="badge error"> disattivato</span>
     <span v-if="u.totp_enabled" class="badge ok"> 2FA</span>
     <p class="muted">creato il {{ dateTime(u.created_at) }}</p>

@@ -17,5 +17,7 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
+    // Never inline assets: the CSP does not allow data: fonts.
+    assetsInlineLimit: 0,
   },
 });

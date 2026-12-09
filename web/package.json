@@ -11,6 +11,9 @@
     "check:api": "openapi-typescript ../api/openapi.yaml --default-non-nullable false -o /tmp/wub-schema-check.d.ts && diff -q /tmp/wub-schema-check.d.ts src/api/schema.d.ts"
   },
   "dependencies": {
+    "@fontsource/alata": "^5.3.1",
+    "@fontsource/instrument-sans": "^5.3.1",
+    "@fontsource/spline-sans-mono": "^5.3.1",
     "openapi-fetch": "^0.17.0",
     "qrcode": "^1.5.4",
     "vue": "^3.5.47",

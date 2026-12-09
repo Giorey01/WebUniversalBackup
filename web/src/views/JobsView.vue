@@ -50,7 +50,7 @@ onBeforeUnmount(() => clearInterval(timer));
   <p v-if="error" class="error">{{ error }}</p>
   <div v-for="j in jobs" :key="j.id">
     <JobCard :job="j" />
-    <div v-if="['queued', 'running'].includes(j.status)" class="row" style="margin: -0.6rem 0 1rem">
+    <div v-if="['queued', 'running'].includes(j.status)" class="row job-actions">
       <button class="danger" @click="cancel(j)">Annulla</button>
     </div>
   </div>

@@ -37,6 +37,8 @@ const messages: Record<string, string> = {
   invalid_mfa_code: "Codice errato o già usato.",
   weak_password: "La password deve avere almeno 12 caratteri.",
   already_set_up: "Il server ha già un amministratore: accedi.",
+  last_admin: "Il server deve avere almeno un amministratore attivo.",
+  method_not_allowed: "Operazione non disponibile.",
   invalid_device_name: "Il nome del dispositivo non può contenere \"/\" o \"\\\" né iniziare con un punto.",
   invalid_mode: "Modalità di salvataggio non valida.",
   email_taken: "Esiste già un utente con questa email.",

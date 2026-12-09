@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { api, unwrap, errorText, type APIToken, type Session } from "../api/client";
 import { dateTime } from "../lib/format";
 import { loadSession, session } from "../lib/session";
+import { saveTheme, savedTheme, themes } from "../lib/theme";
 
 const msg = ref("");
 const error = ref("");
@@ -15,6 +16,9 @@ function fail(e: unknown) {
   error.value = errorText(e);
   msg.value = "";
 }
+
+// Theme (client only, kept in localStorage)
+const theme = ref(savedTheme());
 
 // Password
 const currentPw = ref("");
@@ -119,6 +123,19 @@ onMounted(() => {
   <p v-if="error" class="error">{{ error }}</p>
 
   <section class="card">
+    <h2>Tema</h2>
+    <p class="muted">Scegli i colori dell'app. Si salva su questo dispositivo; con il tema scuro del sistema resta il verde.</p>
+    <fieldset class="theme-grid">
+      <legend class="sr-only">Tema dei colori</legend>
+      <label v-for="t in themes" :key="t.id" class="theme-option">
+        <input v-model="theme" type="radio" name="theme" :value="t.id" @change="saveTheme(t.id)" />
+        <span class="swatch" :style="{ background: t.swatch }"><span class="dot" :style="{ background: t.soft }" /></span>
+        <span><strong>{{ t.label }}</strong><br /><span class="muted">{{ t.hint }}</span></span>
+      </label>
+    </fieldset>
+  </section>
+
+  <section class="card">
     <h2>Autenticazione a due fattori</h2>
     <template v-if="recoveryCodes.length">
       <p><strong>Salva questi codici di recupero</strong> (stampali o mettili nel gestore di password). Ognuno ti fa entrare
@@ -128,7 +145,7 @@ onMounted(() => {
     </template>
     <template v-else-if="totp?.enabled">
       <p class="ok">Attiva. Codici di recupero rimasti: {{ totp.recovery_codes_left }}.</p>
-      <details>
+      <details class="plain-details">
         <summary>Disattiva</summary>
         <label>Password</label><input v-model="totpPw" type="password" autocomplete="current-password" />
         <label>Codice dell'app</label><input v-model="totpCode" inputmode="numeric" autocomplete="one-time-code" />
@@ -159,7 +176,7 @@ onMounted(() => {
   <section class="card">
     <h2>Sessioni aperte</h2>
     <ul class="plain">
-      <li v-for="s in sessions" :key="s.id" class="row" style="justify-content: space-between; margin: 0">
+      <li v-for="s in sessions" :key="s.id" class="row spread">
         <span>Accesso del {{ dateTime(s.created_at) }}<span v-if="s.current" class="ok"> · questa</span>
           <br /><span class="muted">ultimo uso {{ dateTime(s.last_used_at) || "—" }}</span></span>
         <button v-if="!s.current" class="danger" @click="endSession(s.id)">Chiudi</button>
@@ -172,7 +189,7 @@ onMounted(() => {
     <p class="muted">Per script e per l'agente desktop. Il token si vede una volta sola.</p>
     <p v-if="newToken" class="code">{{ newToken }}</p>
     <ul class="plain">
-      <li v-for="t in tokens" :key="t.id" class="row" style="justify-content: space-between; margin: 0">
+      <li v-for="t in tokens" :key="t.id" class="row spread">
         <span>{{ t.name }}<br /><span class="muted">ultimo uso {{ dateTime(t.last_used_at) || "mai" }}</span></span>
         <button class="danger" @click="revokeToken(t.id)">Revoca</button>
       </li>

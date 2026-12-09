@@ -4,6 +4,8 @@ import { errorText, type Job, type StorageMode } from "../api/client";
 import { bytes } from "../lib/format";
 import { followJob, forgetSavedUpload, itemsFor, planPlain, savedUpload, Uploader, type Item } from "../lib/uploader";
 import JobCard from "../components/JobCard.vue";
+import Icon from "../components/Icon.vue";
+import ProgressBar from "../components/ProgressBar.vue";
 
 const device = ref(savedUpload()?.device ?? localStorage.getItem("wub.device") ?? "");
 const mode = ref<StorageMode>(savedUpload()?.mode ?? (localStorage.getItem("wub.mode") as StorageMode) ?? "plain");
@@ -147,12 +149,12 @@ const stateText: Record<string, string> = {
     </fieldset>
 
     <div class="row">
-      <label class="button secondary">
-        Scegli foto e file
+      <label class="button secondary file-button">
+        <Icon name="upload" :size="18" />Scegli foto e file
         <input type="file" multiple hidden @change="choose" :disabled="phase !== 'choose'" />
       </label>
-      <label class="button secondary">
-        Scegli una cartella
+      <label class="button secondary file-button">
+        <Icon name="folder" :size="18" />Scegli una cartella
         <input type="file" webkitdirectory hidden @change="choose" :disabled="phase !== 'choose'" />
       </label>
       <button v-if="items.length && phase === 'choose'" class="link" @click="clear">Svuota</button>
@@ -165,7 +167,7 @@ const stateText: Record<string, string> = {
       <button @click="send" :disabled="counts.unchanged === items.length">Invia al server</button>
     </div>
     <template v-if="phase === 'sending'">
-      <progress :value="sent" :max="total || 1" />
+      <ProgressBar :value="sent" :max="total || 1" label="Invio dei file" />
       <p class="muted">Inviati {{ bytes(sent) }} di {{ bytes(total) }}. Tieni aperta questa pagina.</p>
     </template>
   </div>
