@@ -10,6 +10,10 @@ export type UploadFile = components["schemas"]["UploadFile"];
 export type Snapshot = components["schemas"]["Snapshot"];
 export type Entry = components["schemas"]["Entry"];
 export type LibraryDevice = components["schemas"]["LibraryDevice"];
+export type Device = components["schemas"]["Device"];
+export type LibraryFile = components["schemas"]["LibraryFile"];
+export type CategoryStat = components["schemas"]["CategoryStat"];
+export type StorageInfo = paths["/v1/storage"]["get"]["responses"]["200"]["content"]["application/json"];
 export type StorageMode = "encrypted" | "plain";
 export type Session = components["schemas"]["Session"];
 export type APIToken = components["schemas"]["APIToken"];
@@ -41,6 +45,8 @@ const messages: Record<string, string> = {
   method_not_allowed: "Operazione non disponibile.",
   invalid_device_name: "Il nome del dispositivo non può contenere \"/\" o \"\\\" né iniziare con un punto.",
   invalid_mode: "Modalità di salvataggio non valida.",
+  invalid_platform: "Sistema non valido.",
+  invalid_selection: "Seleziona almeno un file.",
   email_taken: "Esiste già un utente con questa email.",
   self_lockout: "Non puoi farlo sul tuo stesso account.",
   insufficient_storage: "Il server ha quasi finito lo spazio. Riprova più tardi.",

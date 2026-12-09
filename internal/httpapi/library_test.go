@@ -302,6 +302,10 @@ func TestDevicesStorageFilesAndSelection(t *testing.T) {
 
 	// Selection as JSON, and as a browser form post.
 	sel := e.do("POST", "/v1/library/Pixel/archive", g, map[string]any{"paths": []string{"DCIM/IMG_1.jpg", "Documents/tax.pdf"}})
+	// no-referrer would make browsers send "Origin: null" on the form post below.
+	if rp := sel.header.Get("Referrer-Policy"); rp != "same-origin" {
+		t.Fatalf("referrer policy %q", rp)
+	}
 	if sel.status != 200 || sel.header.Get("Content-Type") != "application/zip" {
 		t.Fatalf("selection: %d %v", sel.status, sel.header)
 	}

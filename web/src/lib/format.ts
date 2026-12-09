@@ -32,3 +32,72 @@ export const kindLabel: Record<string, string> = {
   diagnostics: "Diagnostica",
   library_verify: "Verifica delle copie",
 };
+
+const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+
+/** "Oggi, 11:20", "Ieri, 22:15" or "9 dic 2026, 22:15". */
+export function relativeDay(iso: string | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const now = new Date();
+  const time = d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+  if (sameDay(d, now)) return `Oggi, ${time}`;
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (sameDay(d, y)) return `Ieri, ${time}`;
+  return d.toLocaleString("it-IT", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+/** "13:02:41" today, "9 dic 13:02" otherwise. */
+export function logTime(iso: string): string {
+  const d = new Date(iso);
+  if (sameDay(d, new Date())) return d.toLocaleTimeString("it-IT");
+  return d.toLocaleString("it-IT", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+export function shortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("it-IT", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+export function duration(seconds: number): string {
+  if (!isFinite(seconds) || seconds <= 0) return "";
+  if (seconds < 60) return `~${Math.ceil(seconds)} s rimanenti`;
+  const m = Math.floor(seconds / 60);
+  if (m < 60) return `~${m} min ${Math.round(seconds % 60)} s rimanenti`;
+  return `~${Math.floor(m / 60)} h ${m % 60} min rimanenti`;
+}
+
+export const categoryLabel: Record<string, string> = {
+  media: "Foto e video",
+  chats: "Chat",
+  documents: "Documenti",
+  other: "Altro",
+};
+
+export const categoryIcon: Record<string, "image" | "chat" | "doc" | "box"> = {
+  media: "image",
+  chats: "chat",
+  documents: "doc",
+  other: "box",
+};
+
+export const platformLabel: Record<string, string> = {
+  android: "Android",
+  ios: "iOS",
+  ipados: "iPadOS",
+  browser: "Browser",
+  unknown: "",
+};
+
+export const phaseLabel: Record<string, string> = {
+  "opening repository": "Apertura dell'archivio cifrato",
+  "backing up": "Salvataggio cifrato dei file",
+  storing: "Copia dei file nella cartella del dispositivo",
+  comparing: "Confronto con la copia esistente",
+  verifying: "Controllo dei checksum",
+  pruning: "Pulizia dei dati non più usati",
+  checking: "Verifica dell'archivio",
+  done: "Conclusione",
+};
+
+export const activeStatuses = ["queued", "running", "canceling"];

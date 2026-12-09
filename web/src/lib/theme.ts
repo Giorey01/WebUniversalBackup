@@ -5,15 +5,16 @@ export interface Theme {
   hint: string;
   swatch: string; // main color, only used for the preview chip
   soft: string; // soft container color, only used for the preview chip
+  light: string; // surface tint, the first of the three preview dots
 }
 
 export const themes: Theme[] = [
-  { id: "verde", label: "Verde pastello", hint: "Menta e salvia, il tema predefinito", swatch: "#186c41", soft: "#caebd0" },
-  { id: "lavanda", label: "Lavanda pastello", hint: "Viola tenue e glicine", swatch: "#5e4b8b", soft: "#e7dff8" },
-  { id: "pesca", label: "Pesca pastello", hint: "Albicocca e terracotta chiara", swatch: "#9c4e34", soft: "#fce2d8" },
-  { id: "azzurro", label: "Azzurro pastello", hint: "Cielo chiaro e carta da zucchero", swatch: "#246385", soft: "#d6ecf8" },
-  { id: "rosa", label: "Rosa cipria pastello", hint: "Quarzo rosato e petalo morbido", swatch: "#8f3d5e", soft: "#f9dce7" },
-  { id: "crema", label: "Giallo crema pastello", hint: "Burro e sabbia dorata", swatch: "#785b1a", soft: "#f7eac6" },
+  { id: "verde", label: "Verde Pastello", hint: "Predefinito · Salvia, menta e foresta", swatch: "#186c41", soft: "#caebd0", light: "#f1f5ee" },
+  { id: "lavanda", label: "Lavanda Pastello", hint: "Lilla tenue e viola polvere", swatch: "#5e4b8b", soft: "#e7dff8", light: "#f3f0f9" },
+  { id: "pesca", label: "Pesca Pastello", hint: "Caldo albicocca e terracotta chiara", swatch: "#9c4e34", soft: "#fce2d8", light: "#faf1ec" },
+  { id: "azzurro", label: "Azzurro Pastello", hint: "Cielo chiaro e carta da zucchero", swatch: "#246385", soft: "#d6ecf8", light: "#ecf3f8" },
+  { id: "rosa", label: "Rosa Cipria Pastello", hint: "Quarzo rosato e petalo morbido", swatch: "#8f3d5e", soft: "#f9dce7", light: "#f9eef3" },
+  { id: "crema", label: "Giallo Crema Pastello", hint: "Miele chiaro, burro e vaniglia", swatch: "#785b1a", soft: "#f7eac6", light: "#f8f3e6" },
 ];
 
 const KEY = "wub.theme";

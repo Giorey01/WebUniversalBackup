@@ -4,7 +4,6 @@ import QRCode from "qrcode";
 import { api, unwrap, errorText, type APIToken, type Session } from "../api/client";
 import { dateTime } from "../lib/format";
 import { loadSession, session } from "../lib/session";
-import { saveTheme, savedTheme, themes } from "../lib/theme";
 
 const msg = ref("");
 const error = ref("");
@@ -17,8 +16,6 @@ function fail(e: unknown) {
   msg.value = "";
 }
 
-// Theme (client only, kept in localStorage)
-const theme = ref(savedTheme());
 
 // Password
 const currentPw = ref("");
@@ -121,19 +118,6 @@ onMounted(() => {
   <p class="muted">{{ session.user?.email }}</p>
   <p v-if="msg" class="ok">{{ msg }}</p>
   <p v-if="error" class="error">{{ error }}</p>
-
-  <section class="card">
-    <h2>Tema</h2>
-    <p class="muted">Scegli i colori dell'app. Si salva su questo dispositivo; con il tema scuro del sistema resta il verde.</p>
-    <fieldset class="theme-grid">
-      <legend class="sr-only">Tema dei colori</legend>
-      <label v-for="t in themes" :key="t.id" class="theme-option">
-        <input v-model="theme" type="radio" name="theme" :value="t.id" @change="saveTheme(t.id)" />
-        <span class="swatch" :style="{ background: t.swatch }"><span class="dot" :style="{ background: t.soft }" /></span>
-        <span><strong>{{ t.label }}</strong><br /><span class="muted">{{ t.hint }}</span></span>
-      </label>
-    </fieldset>
-  </section>
 
   <section class="card">
     <h2>Autenticazione a due fattori</h2>

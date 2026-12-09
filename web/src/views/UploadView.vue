@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, triggerRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, triggerRef } from "vue";
+import { useRoute } from "vue-router";
+import { overview, refreshOverview } from "../lib/overview";
 import { errorText, type Job, type StorageMode } from "../api/client";
 import { bytes } from "../lib/format";
 import { followJob, forgetSavedUpload, itemsFor, planPlain, savedUpload, Uploader, type Item } from "../lib/uploader";
@@ -7,7 +9,9 @@ import JobCard from "../components/JobCard.vue";
 import Icon from "../components/Icon.vue";
 import ProgressBar from "../components/ProgressBar.vue";
 
-const device = ref(savedUpload()?.device ?? localStorage.getItem("wub.device") ?? "");
+const route = useRoute();
+const device = ref(savedUpload()?.device ?? (route.query.device as string) ?? localStorage.getItem("wub.device") ?? "");
+onMounted(() => refreshOverview().catch(() => {}));
 const mode = ref<StorageMode>(savedUpload()?.mode ?? (localStorage.getItem("wub.mode") as StorageMode) ?? "plain");
 const checked = ref("");
 const preview = ref<Job | null>(null);
@@ -93,7 +97,10 @@ async function backup() {
     stopFollowing?.();
     phase.value = "backing-up";
     resuming.value = false;
-    stopFollowing = followJob(j.id, (u) => (job.value = u));
+    stopFollowing = followJob(j.id, (u) => {
+      job.value = u;
+      if (!["queued", "running", "canceling"].includes(u.status)) refreshOverview().catch(() => {});
+    });
   } catch (e) {
     error.value = errorText(e);
   }
@@ -125,7 +132,12 @@ const stateText: Record<string, string> = {
 </script>
 
 <template>
-  <h1>Carica dal telefono</h1>
+  <header class="page-head">
+    <div>
+      <h1>Avvia un backup</h1>
+      <p>Apri questa pagina dal telefono, scegli foto e cartelle e inviale al server.</p>
+    </div>
+  </header>
 
   <div v-if="resuming && phase === 'choose'" class="card">
     <strong>Hai un caricamento non finito.</strong>
@@ -137,7 +149,8 @@ const stateText: Record<string, string> = {
 
   <div v-if="phase === 'choose' || phase === 'sending'" class="card">
     <label for="device">Nome del dispositivo</label>
-    <input id="device" v-model="device" placeholder="per esempio: iPhone di Giulia" maxlength="64" :disabled="phase !== 'choose'" @input="checked = ''" />
+    <input id="device" v-model="device" list="known-devices" placeholder="per esempio: iPhone di Giulia" maxlength="64" :disabled="phase !== 'choose'" @input="checked = ''" />
+    <datalist id="known-devices"><option v-for="d in overview.devices ?? []" :key="d.id" :value="d.name" /></datalist>
 
     <fieldset class="modes" :disabled="phase !== 'choose'">
       <label><input type="radio" value="plain" v-model="mode" @change="checked = ''" />
@@ -199,7 +212,7 @@ const stateText: Record<string, string> = {
   <template v-if="job">
     <JobCard :job="job" />
     <div class="row">
-      <RouterLink class="button secondary" :to="mode === 'plain' ? `/copie/${encodeURIComponent(device || 'browser')}` : '/backup'">Vedi i file</RouterLink>
+      <RouterLink class="button secondary" :to="{ path: `/archivio/${encodeURIComponent(device || 'browser')}`, query: { vista: mode === 'plain' ? 'chiaro' : 'cifrati' } }">Vedi i file</RouterLink>
       <button class="secondary" @click="startOver">Carica altri file</button>
     </div>
   </template>
