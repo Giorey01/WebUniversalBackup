@@ -34,7 +34,8 @@ type Device struct {
 	Model      string // e.g. "Pixel 8", "iPhone 15 Pro"
 	OSVersion  string // e.g. "Android 15", "iOS 18.2"
 	CreatedAt  time.Time
-	LastSeenAt *time.Time // last upload, or last detection once detectors exist
+	LastSeenAt *time.Time // last upload or detection
+	Serial     string     // hardware id once a detector has seen it; empty before
 }
 
 // File categories, for storage breakdowns and archive filters.

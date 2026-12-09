@@ -168,6 +168,7 @@ type deviceJSON struct {
 	Snapshots     int            `json:"snapshots"`
 	SnapshotBytes int64          `json:"snapshot_bytes"`
 	Categories    []categoryJSON `json:"categories"`
+	Serial        string         `json:"serial"`
 }
 
 type devicesResponse struct {
@@ -182,7 +183,7 @@ func toDeviceJSON(d service.DeviceSummary) deviceJSON {
 	return deviceJSON{ID: d.ID, Name: d.Name, Platform: d.Platform, Model: d.Model, OSVersion: d.OSVersion,
 		CreatedAt: d.CreatedAt.UTC(), LastSeenAt: utcPtr(d.LastSeenAt), LastBackupAt: utcPtr(d.LastBackupAt),
 		PlainFiles: d.PlainFiles, PlainBytes: d.PlainBytes, Snapshots: d.Snapshots, SnapshotBytes: d.SnapshotBytes,
-		Categories: toCategoriesJSON(cats)}
+		Categories: toCategoriesJSON(cats), Serial: d.Serial}
 }
 
 func utcPtr(t *time.Time) *time.Time {

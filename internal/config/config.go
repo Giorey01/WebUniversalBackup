@@ -41,6 +41,14 @@ type Config struct {
 	// RequireMFA blocks users without two-factor authentication from everything
 	// except setting it up.
 	RequireMFA bool
+	// ADBBin is the adb program the server uses to see Android phones on the Wi-Fi.
+	ADBBin string
+	// AndroidWiFi turns on finding paired Android phones on the home network.
+	// It needs the server on the LAN itself (Docker host networking) for mDNS.
+	AndroidWiFi bool
+	// AgentDir holds the desktop agent builds offered for download ("" or a
+	// missing folder: none are offered).
+	AgentDir string
 }
 
 // Load reads WUB_* variables. Every variable has a default suited to running in Docker.
@@ -72,6 +80,15 @@ func Load() (Config, error) {
 	}
 	c.MasterKeyFile = env("WUB_MASTER_KEY_FILE", filepath.Join(c.DataDir, "master.key"))
 	c.LibraryDir = env("WUB_LIBRARY_DIR", filepath.Join(c.DataDir, "library"))
+	c.ADBBin = env("WUB_ADB_BIN", "adb")
+	switch v := env("WUB_ANDROID_WIFI", "on"); v {
+	case "on", "true", "1":
+		c.AndroidWiFi = true
+	case "off", "false", "0":
+	default:
+		return c, fmt.Errorf("WUB_ANDROID_WIFI must be on or off")
+	}
+	c.AgentDir = env("WUB_AGENT_DIR", "/usr/local/share/wub-agent")
 	for _, v := range []struct {
 		name, def string
 		dst       *int64

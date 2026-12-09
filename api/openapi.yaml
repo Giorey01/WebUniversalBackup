@@ -630,6 +630,203 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
+  /v1/live:
+    get:
+      operationId: getLive
+      summary: Phones detected right now, the detectors that reported, and Wi-Fi detection
+      description: |
+        A phone appears once per detector that sees it (the server on the Wi-Fi,
+        the desktop agent of a PC, the web app through WebUSB). Reports older than
+        15 seconds are dropped. `device_id` is null until the phone is tied to a device:
+        a new phone gets its own device, unless you have devices not tied to any
+        phone, in which case pick one with `POST /v1/live/link`.
+      responses:
+        "200":
+          description: Live phones
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [devices, reporters, wifi]
+                properties:
+                  devices:
+                    type: array
+                    items: { $ref: "#/components/schemas/LiveDevice" }
+                  reporters:
+                    type: array
+                    items:
+                      type: object
+                      required: [source, name, seen_at, phones]
+                      properties:
+                        source: { type: string, enum: [server, agent, browser] }
+                        name: { type: string }
+                        seen_at: { type: string, format: date-time }
+                        phones: { type: integer }
+                  wifi:
+                    type: object
+                    required: [available]
+                    properties:
+                      available: { type: boolean, description: Whether the server finds paired Android phones on its Wi-Fi. }
+                      reason: { type: string, description: Why not, when unavailable. }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/live/sightings:
+    post:
+      operationId: reportSightings
+      summary: Report every phone a detector sees now (desktop agent or web app)
+      description: |
+        Send the complete list every few seconds; an empty list says nothing is
+        connected. It replaces the previous report of the same source and reporter.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source, reporter, sightings]
+              properties:
+                source: { type: string, enum: [agent, browser] }
+                reporter: { type: string, minLength: 1, maxLength: 64, description: "e.g. the PC name, or Chrome" }
+                sightings:
+                  type: array
+                  maxItems: 16
+                  items: { $ref: "#/components/schemas/Sighting" }
+      responses:
+        "204": { description: Recorded }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/live/link:
+    post:
+      operationId: linkLiveDevice
+      summary: Tie a detected phone to one of your devices, or to a new one
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [serial]
+              properties:
+                serial: { type: string }
+                device_id: { type: string, description: A device not tied to any phone yet; omit to create a new device. }
+      responses:
+        "200":
+          description: Linked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [device_id, name]
+                properties:
+                  device_id: { type: string }
+                  name: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/android/pairings:
+    post:
+      operationId: startAndroidPairing
+      summary: Start pairing an Android phone with the server by QR code
+      description: |
+        Show `qr` as a QR code; on the phone open Developer options > Wireless
+        debugging > Pair device with QR code. Poll the pairing until `paired`.
+        Afterwards the server sees the phone whenever it is on the same Wi-Fi with
+        wireless debugging on.
+      responses:
+        "201":
+          description: Waiting for the phone
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Pairing" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/android/pairings/code:
+    post:
+      operationId: pairAndroidWithCode
+      summary: Pair an Android phone with the six-digit code it shows
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [host, port, code]
+              properties:
+                host: { type: string, description: The phone's private IP address. }
+                port: { type: integer, minimum: 1, maximum: 65535 }
+                code: { type: string, pattern: "^[0-9]{6}$" }
+      responses:
+        "200":
+          description: The result (paired or failed)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Pairing" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/android/pairings/{id}:
+    get:
+      operationId: getAndroidPairing
+      summary: How a pairing is going
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: Pairing
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Pairing" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/agent/downloads:
+    get:
+      operationId: listAgentDownloads
+      summary: Desktop agent builds this server offers
+      responses:
+        "200":
+          description: Builds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [downloads]
+                properties:
+                  downloads:
+                    type: array
+                    items:
+                      type: object
+                      required: [file, os, arch, size]
+                      properties:
+                        file: { type: string }
+                        os: { type: string, enum: [windows, darwin, linux] }
+                        arch: { type: string }
+                        size: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/agent/downloads/{file}:
+    get:
+      operationId: downloadAgent
+      summary: Download a desktop agent build
+      parameters:
+        - name: file
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The program
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /v1/devices:
     get:
       operationId: listDevices
@@ -1311,6 +1508,46 @@ components:
         bytes: { type: integer, description: Total size of those files. }
         data_added: { type: integer, description: New data stored after deduplication and compression. }
 
+    Sighting:
+      type: object
+      required: [serial, platform, connection, state]
+      properties:
+        serial: { type: string, maxLength: 128, description: "Android serial number or iPhone UDID." }
+        platform: { type: string, enum: [android, ios, ipados] }
+        name: { type: string, maxLength: 64, description: The name the owner gave the phone. }
+        model: { type: string, maxLength: 64 }
+        os_version: { type: string, maxLength: 64 }
+        connection: { type: string, enum: [wifi, usb] }
+        state:
+          type: string
+          enum: [ready, unauthorized, locked]
+          description: "unauthorized: the phone must allow this computer; locked: unlock the iPhone."
+        battery: { type: integer, minimum: 0, maximum: 100 }
+        charging: { type: boolean }
+        storage_total: { type: integer }
+        storage_free: { type: integer }
+
+    LiveDevice:
+      allOf:
+        - $ref: "#/components/schemas/Sighting"
+        - type: object
+          required: [source, reporter, device_id, seen_at, name, model, os_version]
+          properties:
+            source: { type: string, enum: [server, agent, browser] }
+            reporter: { type: string }
+            device_id: { type: [string, "null"] }
+            seen_at: { type: string, format: date-time }
+
+    Pairing:
+      type: object
+      required: [id, status, expires_at]
+      properties:
+        id: { type: string }
+        qr: { type: string, description: Text of the QR code while waiting for the phone. }
+        status: { type: string, enum: [waiting, pairing, paired, failed] }
+        error: { type: string }
+        expires_at: { type: string, format: date-time }
+
     CategoryStat:
       type: object
       required: [category, files, bytes]
@@ -1321,7 +1558,7 @@ components:
 
     Device:
       type: object
-      required: [id, name, platform, model, os_version, created_at, plain_files, plain_bytes, snapshots, snapshot_bytes, categories]
+      required: [id, name, platform, model, os_version, created_at, plain_files, plain_bytes, snapshots, snapshot_bytes, categories, serial]
       properties:
         id: { type: string }
         name: { type: string }
@@ -1338,6 +1575,7 @@ components:
         categories:
           type: array
           items: { $ref: "#/components/schemas/CategoryStat" }
+        serial: { type: string, description: "Hardware id of the phone, once a detector has seen it; empty before." }
 
     LibraryFile:
       type: object
