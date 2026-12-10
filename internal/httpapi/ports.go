@@ -85,6 +85,7 @@ type LibraryService interface {
 	Download(ctx context.Context, p domain.Principal, device, path string) (service.LibraryDownload, error)
 	Files(ctx context.Context, p domain.Principal, device string, q service.FileQuery) ([]domain.LibraryFile, int, error)
 	DownloadSelection(ctx context.Context, p domain.Principal, device string, paths []string) (service.LibraryDownload, error)
+	Remove(ctx context.Context, p domain.Principal, device string, paths []string) (service.RemoveResult, error)
 }
 
 // pairingInfo is an Android Wi-Fi pairing attempt.
@@ -111,6 +112,7 @@ type DeviceService interface {
 	List(ctx context.Context, p domain.Principal) ([]service.DeviceSummary, error)
 	UpdateInfo(ctx context.Context, p domain.Principal, id string, in service.DeviceInfoInput) (domain.Device, error)
 	Storage(ctx context.Context, p domain.Principal) (service.StorageStats, error)
+	Erase(ctx context.Context, p domain.Principal, id string, in service.EraseInput) (domain.Job, error)
 }
 
 type SnapshotService interface {
@@ -118,6 +120,18 @@ type SnapshotService interface {
 	Browse(ctx context.Context, p domain.Principal, snapshotID, path string) (domain.Entry, []domain.Entry, error)
 	Download(ctx context.Context, p domain.Principal, snapshotID, path string) (service.Download, error)
 	Delete(ctx context.Context, p domain.Principal, snapshotID string) error
+}
+
+// CloudService connects cloud accounts and backs them up.
+type CloudService interface {
+	Available() string
+	Providers() []service.CloudProvider
+	List(ctx context.Context, p domain.Principal) ([]domain.CloudAccount, error)
+	Start(ctx context.Context, p domain.Principal, in service.CloudStartInput) (domain.CloudAccount, service.CloudStep, error)
+	Answer(ctx context.Context, p domain.Principal, id, answer string) (domain.CloudAccount, service.CloudStep, error)
+	SetFolder(ctx context.Context, p domain.Principal, id, folder string) (domain.CloudAccount, error)
+	Delete(ctx context.Context, p domain.Principal, id string) error
+	Backup(ctx context.Context, p domain.Principal, id string) (domain.Job, error)
 }
 
 // HealthChecker reports whether the database answers.
@@ -135,6 +149,7 @@ type Services struct {
 	Devices   DeviceService
 	Presence  PresenceService
 	WiFi      AndroidWiFiService
+	Clouds    CloudService
 	Agents    []AgentBuild
 	Health    HealthChecker
 	// Web holds the built web app; nil serves the API only.

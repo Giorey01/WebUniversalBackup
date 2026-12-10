@@ -176,3 +176,8 @@ func (s *Store) PairedPhones(ctx context.Context) (map[string][]string, error) {
 	}
 	return out, rows.Err()
 }
+
+// DeleteDevice removes a user's device from the list. Its backups are not touched.
+func (s *Store) DeleteDevice(ctx context.Context, userID, id string) error {
+	return expectOne(s.db.ExecContext(ctx, `DELETE FROM devices WHERE user_id = ? AND id = ?`, userID, id))
+}

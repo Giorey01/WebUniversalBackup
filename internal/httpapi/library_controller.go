@@ -24,6 +24,7 @@ func (c *libraryController) routes() []Route {
 		{"GET", "/v1/library/{device}/download", signedIn, c.download},
 		{"GET", "/v1/library/{device}/files", signedIn, c.files},
 		{"POST", "/v1/library/{device}/archive", signedIn, c.archive},
+		{"POST", "/v1/library/{device}/delete", signedIn, c.remove},
 	}
 }
 
@@ -182,4 +183,19 @@ func (c *libraryController) archive(w http.ResponseWriter, r *http.Request) {
 		c.srv.log.Error("selection download failed") // the error can name files: not logged
 		panic(http.ErrAbortHandler)
 	}
+}
+
+func (c *libraryController) remove(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Paths []string `json:"paths"`
+	}
+	if !decodeJSONLimit(w, r, &req, 8<<20) {
+		return
+	}
+	res, err := c.library.Remove(r.Context(), principal(r), r.PathValue("device"), req.Paths)
+	if err != nil {
+		c.srv.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, removeResultJSON{Files: res.Files, Bytes: res.Bytes})
 }

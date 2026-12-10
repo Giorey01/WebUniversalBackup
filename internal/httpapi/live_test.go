@@ -31,7 +31,7 @@ func newLiveEnv(t *testing.T, ttl time.Duration, wifi service.PairingEngine, age
 		uploads := service.NewUploads(st, jm, service.UploadsConfig{StagingDir: filepath.Join(data, "staging"), MaxFileSize: 1 << 20, TTL: 1 << 40}, log)
 		lib := service.NewLibrary(st, filepath.Join(data, "library"), log)
 		svc.Uploads, svc.Library = uploads, lib
-		svc.Devices = service.NewDevices(st, st, nil, nil, filepath.Join(data, "library"), log)
+		svc.Devices = service.NewDevices(st, st, nil, nil, filepath.Join(data, "library"), log, nil)
 		jm.RegisterInternal(service.UploadBackupKind, service.UploadBackupJob{Uploads: uploads, Library: lib})
 		svc.Presence = service.NewPresence(st, ttl)
 		reason := ""

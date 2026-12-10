@@ -88,6 +88,25 @@ function maintenanceSummary(r: S["RepoMaintenanceResult"]): string | null {
   return parts.length ? parts.join(" · ") : null;
 }
 
+function eraseSummary(r: S["DeviceEraseResult"]): string | null {
+  const parts: string[] = [];
+  const f = num(r.plain_files);
+  if (f) parts.push(`${f} file eliminati (${bytes(num(r.plain_bytes) ?? 0)})`);
+  const s = num(r.snapshots);
+  if (s) parts.push(`${s} backup cifrati eliminati`);
+  if (bool(r.forgotten)) parts.push("dispositivo tolto dall'elenco");
+  return parts.length ? parts.join(" · ") : "niente da eliminare";
+}
+
+function cloudSummary(r: Record<string, unknown>): string | null {
+  const n = num(r.files_new), c = num(r.files_changed), u = num(r.files_unmodified);
+  if (n === undefined && c === undefined) return null;
+  const parts = [`${n ?? 0} nuovi`, `${c ?? 0} modificati`];
+  if (u !== undefined) parts.push(`${u} invariati`);
+  const b = num(r.bytes_added);
+  return parts.join(", ") + (b ? ` · ${bytes(b)} copiati` : "");
+}
+
 function diagnosticsSummary(r: S["DiagnosticsResult"]): string | null {
   if (!Array.isArray(r.checks)) return null;
   const ok = r.checks.filter((c) => bool((c as { ok?: unknown } | null)?.ok) === true).length;
@@ -106,6 +125,10 @@ export function resultSummary(job: JobLike): string | null {
       return maintenanceSummary(r as S["RepoMaintenanceResult"]);
     case "diagnostics":
       return diagnosticsSummary(r as S["DiagnosticsResult"]);
+    case "device_erase":
+      return eraseSummary(r as S["DeviceEraseResult"]);
+    case "cloud_backup":
+      return cloudSummary(r);
     default:
       return null;
   }

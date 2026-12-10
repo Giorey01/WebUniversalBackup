@@ -603,6 +603,137 @@ export interface paths {
         patch: operations["updateDevice"];
         trace?: never;
     };
+    "/v1/devices/{id}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete a device's backups
+         * @description Starts a `device_erase` job and returns it. `plain` deletes the device's plain
+         *     copy (files, older versions, checksums); `encrypted` forgets its encrypted
+         *     backups and frees their space (prune). `forget` also removes the device from
+         *     the list and needs both. Nothing else is deleted: other devices are not touched.
+         */
+        post: operations["eraseDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cloud": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Cloud services offered and your connected accounts
+         * @description The server copies cloud accounts (iCloud Photos and Drive, Google Drive,
+         *     OneDrive, Dropbox) with rclone. `available` is false when rclone is not
+         *     installed; `unavailable_reason` says why.
+         */
+        get: operations["getCloud"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cloud/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start connecting a cloud account
+         * @description Creates the account with the provider's `fields` (for iCloud: `apple_id` and
+         *     `password`) and returns rclone's first question, if any (for iCloud the
+         *     two-factor code; for OAuth services the token made by `rclone authorize`).
+         *     Answer with `POST /v1/cloud/accounts/{id}/answer` until no question is left.
+         *     The name is also the device name of its backups in the archive. Credentials
+         *     are kept sealed with the master key and never returned.
+         */
+        post: operations["connectCloudAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cloud/accounts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect a cloud account
+         * @description Forgets the account and its credentials. Its backups stay in the archive
+         *     under the account's name; delete them with `POST /v1/devices/{id}/erase`.
+         */
+        delete: operations["deleteCloudAccount"];
+        options?: never;
+        head?: never;
+        /** Choose the folder of the account to copy */
+        patch: operations["updateCloudAccount"];
+        trace?: never;
+    };
+    "/v1/cloud/accounts/{id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Answer the pending question while connecting */
+        post: operations["answerCloudQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cloud/accounts/{id}/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy the account into the archive now
+         * @description Starts a `cloud_backup` job: new and changed files go to the plain copy of
+         *     the device named like the account; the previous copy of a changed file is
+         *     kept as a version. Nothing is deleted, on the server or in the cloud.
+         */
+        post: operations["backupCloudAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/storage": {
         parameters: {
             query?: never;
@@ -652,6 +783,27 @@ export interface paths {
          *     fields (lets a browser save a large zip directly). At most 10000 files.
          */
         post: operations["downloadLibrarySelection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/library/{device}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete files and folders of a device's plain copy
+         * @description Paths are relative to the device folder; a folder deletes everything under it.
+         *     The older versions kept of each file are deleted too. At most 10000 paths.
+         */
+        post: operations["deleteLibraryFiles"];
         delete?: never;
         options?: never;
         head?: never;
@@ -978,7 +1130,9 @@ export interface components {
              * @description `diagnostics` checks that the server can run backups.
              *     `repo_maintenance` verifies your repository and, with `prune`, frees the
              *     space of deleted backups. It never deletes backups by itself.
-             *     Upload backups (`upload_backup`) start with `POST /v1/uploads/{id}/commit`.
+             *     Upload backups (`upload_backup`) start with `POST /v1/uploads/{id}/commit`,
+             *     device deletions (`device_erase`) with `POST /v1/devices/{id}/erase`,
+             *     cloud copies (`cloud_backup`) with `POST /v1/cloud/accounts/{id}/backup`.
              * @enum {string}
              */
             kind: "diagnostics" | "repo_maintenance" | "library_verify";
@@ -1219,6 +1373,60 @@ export interface components {
             }[];
             exclusions?: components["schemas"]["Exclusion"][];
         };
+        CloudProvider: {
+            id: string;
+            label: string;
+            /** @description The last question asks for a token made by `rclone authorize`. */
+            oauth: boolean;
+            fields: {
+                name: string;
+                label: string;
+                secret: boolean;
+            }[];
+        };
+        CloudAccount: {
+            id: string;
+            name: string;
+            provider: string;
+            /** @enum {string} */
+            status: "connecting" | "ready";
+            folder: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_backup_at?: string;
+        };
+        CloudStep: {
+            account: components["schemas"]["CloudAccount"];
+            /** @description rclone did not accept the last answer. Without `question`, ask the last question again. */
+            error?: string;
+            /** @description Absent when the account is connected. */
+            question?: {
+                /** @description rclone's option name, e.g. config_2fa or config_token. */
+                name: string;
+                help: string;
+                type: string;
+                default: string;
+                password: boolean;
+                required: boolean;
+                /** @description Only one of the examples is accepted. */
+                exclusive: boolean;
+                examples: {
+                    value: string;
+                    help: string;
+                }[];
+            };
+        };
+        DeviceEraseResult: {
+            device?: string;
+            /** @description Plain files deleted. */
+            plain_files?: number;
+            plain_bytes?: number;
+            /** @description Encrypted backups forgotten. */
+            snapshots?: number;
+            /** @description The device was removed from the list. */
+            forgotten?: boolean;
+        };
         Job: {
             id: string;
             kind: string;
@@ -1230,12 +1438,13 @@ export interface components {
             /**
              * @description Present when the job succeeded. Its shape depends on `kind`:
              *     `upload_backup` → UploadBackupResult, `library_verify` → LibraryVerifyResult,
-             *     `repo_maintenance` → RepoMaintenanceResult, `diagnostics` → DiagnosticsResult.
+             *     `repo_maintenance` → RepoMaintenanceResult, `diagnostics` → DiagnosticsResult,
+             *     `device_erase` → DeviceEraseResult, `cloud_backup` → UploadBackupResult (plain).
              *     Every field may be missing in results of jobs that ran on older versions.
              *     `exclusions` lists what was not included; it makes the status
              *     `succeeded_with_exclusions`.
              */
-            result?: components["schemas"]["UploadBackupResult"] | components["schemas"]["LibraryVerifyResult"] | components["schemas"]["RepoMaintenanceResult"] | components["schemas"]["DiagnosticsResult"];
+            result?: components["schemas"]["UploadBackupResult"] | components["schemas"]["LibraryVerifyResult"] | components["schemas"]["RepoMaintenanceResult"] | components["schemas"]["DiagnosticsResult"] | components["schemas"]["DeviceEraseResult"];
             /** @description Present when the job failed or was interrupted. */
             error?: string;
             /** Format: date-time */
@@ -2384,6 +2593,229 @@ export interface operations {
             404: components["responses"]["Error"];
         };
     };
+    eraseDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @default false */
+                    plain?: boolean;
+                    /** @default false */
+                    encrypted?: boolean;
+                    /** @default false */
+                    forget?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The deletion job */
+            202: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
+        };
+    };
+    getCloud: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Providers and accounts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        available: boolean;
+                        unavailable_reason: string;
+                        providers: components["schemas"]["CloudProvider"][];
+                        accounts: components["schemas"]["CloudAccount"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Error"];
+        };
+    };
+    connectCloudAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    provider: string;
+                    fields?: {
+                        [key: string]: string;
+                    };
+                    /** @description Folder of the account to copy; empty for all of it. */
+                    folder?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The account and the next question */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudStep"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    deleteCloudAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    updateCloudAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Empty for all of the account. */
+                    folder?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudAccount"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    answerCloudQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    answer: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The account and the next question, if any */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudStep"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    backupCloudAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backup job */
+            202: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
     getStorage: {
         parameters: {
             query?: never;
@@ -2484,6 +2916,43 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
+        };
+    };
+    deleteLibraryFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The device folder's name. */
+                device: components["parameters"]["Device"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    paths: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description What was deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        files: number;
+                        bytes: number;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
+            413: components["responses"]["Error"];
         };
     };
     listLibraryDevices: {

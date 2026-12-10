@@ -8,6 +8,7 @@ export const router = createRouter({
     { path: "/attivita", component: () => import("./views/ActivityView.vue") },
     { path: "/archivio/:device?", component: () => import("./views/ArchiveView.vue") },
     { path: "/media", component: () => import("./views/MediaView.vue") },
+    { path: "/cloud", component: () => import("./views/CloudView.vue") },
     { path: "/impostazioni", component: () => import("./views/SettingsView.vue") },
     { path: "/accedi", component: () => import("./views/LoginView.vue"), meta: { public: true } },
     { path: "/carica", component: () => import("./views/UploadView.vue") },

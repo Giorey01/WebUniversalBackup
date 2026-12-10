@@ -61,6 +61,8 @@ export function useLibraryFiles(filter: MaybeRefOrGetter<FileFilter>, options: {
     total: readonly(total),
     pending: readonly(pending),
     error: readonly(error),
+    /** Loads the first page again (after files were deleted). */
+    reload: () => fetchPage(0),
     loadMore: () => (pending.value || files.value.length >= total.value ? Promise.resolve() : fetchPage(files.value.length)),
   };
 }

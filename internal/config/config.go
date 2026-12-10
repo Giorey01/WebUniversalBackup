@@ -43,6 +43,8 @@ type Config struct {
 	RequireMFA bool
 	// ADBBin is the adb program the server uses to see Android phones on the Wi-Fi.
 	ADBBin string
+	// RcloneBin copies cloud accounts (iCloud, Google Drive…); cloud backups are off when it is missing.
+	RcloneBin string
 	// AndroidWiFi turns on finding paired Android phones on the home network.
 	// It needs the server on the LAN itself (Docker host networking) for mDNS.
 	AndroidWiFi bool
@@ -81,6 +83,7 @@ func Load() (Config, error) {
 	c.MasterKeyFile = env("WUB_MASTER_KEY_FILE", filepath.Join(c.DataDir, "master.key"))
 	c.LibraryDir = env("WUB_LIBRARY_DIR", filepath.Join(c.DataDir, "library"))
 	c.ADBBin = env("WUB_ADB_BIN", "adb")
+	c.RcloneBin = env("WUB_RCLONE_BIN", "rclone")
 	switch v := env("WUB_ANDROID_WIFI", "on"); v {
 	case "on", "true", "1":
 		c.AndroidWiFi = true

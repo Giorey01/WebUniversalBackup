@@ -18,6 +18,7 @@ type DeviceStore interface {
 	GetDevice(ctx context.Context, userID, id string) (domain.Device, error)
 	UpdateDeviceInfo(ctx context.Context, userID, id, platform, model, osVersion string) error
 	SetDeviceBackupPrefs(ctx context.Context, userID, id string, p domain.BackupPrefs) error
+	DeleteDevice(ctx context.Context, userID, id string) error
 }
 
 // CategoryStat is how many files and bytes of one category a device has.
@@ -56,10 +57,11 @@ type Devices struct {
 	repos     *Repositories
 	diskDir   string
 	log       *slog.Logger
+	jobs      JobStarter // starts device_erase; nil refuses Erase
 }
 
-func NewDevices(store DeviceStore, library LibraryStore, snapshots *Snapshots, repos *Repositories, diskDir string, log *slog.Logger) *Devices {
-	return &Devices{store: store, library: library, snapshots: snapshots, repos: repos, diskDir: diskDir, log: log}
+func NewDevices(store DeviceStore, library LibraryStore, snapshots *Snapshots, repos *Repositories, diskDir string, log *slog.Logger, jobs JobStarter) *Devices {
+	return &Devices{store: store, library: library, snapshots: snapshots, repos: repos, diskDir: diskDir, log: log, jobs: jobs}
 }
 
 // List returns the user's devices with their backups, most recently backed up first.

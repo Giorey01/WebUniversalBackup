@@ -99,7 +99,7 @@ describe("smart phone backup UI", () => {
     const w = mount(LivePhones, { global: { plugins: [router()] }, attachTo: document.body });
     await settle();
 
-    expect(w.text()).toContain("1 foto/video, 1 documento nuovi · 3.0 KB");
+    expect(w.text()).toContain("Da salvare: 1 foto/video, 1 documento · 3.0 KB");
     const btn = w.findAll("button").find((b) => b.text() === "Avvia backup")!;
     expect(btn.attributes("disabled")).toBeUndefined();
     await btn.trigger("click");
@@ -147,7 +147,7 @@ describe("smart phone backup UI", () => {
 
     // Simulate without uploading
     await w.findAll("button").find((b) => b.text() === "Simula")!.trigger("click");
-    expect(w.text()).toContain("Simulazione: nulla è stato copiato o salvato");
+    expect(w.text()).toContain("Simulazione: nulla è stato copiato");
     expect(w.text()).toContain("Foto/Fotocamera/IMG_1.jpg");
     expect(w.text()).toContain("Documenti/nota.pdf");
     expect(fake.uploads.size).toBe(0);
@@ -214,7 +214,7 @@ describe("smart phone backup UI", () => {
     await w.findAll("button").find((b) => b.text().includes("Avvia backup"))!.trigger("click");
     await settle();
 
-    expect(w.text()).toContain("1 file arrivati.");
+    expect(w.text()).toContain("1 file copiati.");
     expect(w.text()).toContain("1 con errore.");
     expect(w.text()).toContain("lettura interrotta");
     expect([...fake.uploads.values()][0].status).toBe("open"); // not committed yet

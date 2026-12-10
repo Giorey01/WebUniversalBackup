@@ -70,6 +70,7 @@ watch(
         <RouterLink to="/attivita"><Icon name="chart" />Avanzamento e Log</RouterLink>
         <RouterLink to="/archivio"><Icon name="folderOpen" />Archivio Cellulare</RouterLink>
         <RouterLink to="/media"><Icon name="image" />Media e Foto</RouterLink>
+        <RouterLink to="/cloud"><Icon name="cloud" />Servizi Cloud</RouterLink>
         <RouterLink to="/impostazioni"><Icon name="palette" />Impostazioni</RouterLink>
       </nav>
       <div class="nav-foot">

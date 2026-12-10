@@ -48,13 +48,22 @@ export function totals(p: Proposal, sections: readonly SectionId[]) {
   return t;
 }
 
-/** Summarizes entries into sections without asking the server (for unlinked phones or offline preview). */
-export function localProposal(entries: PhoneEntry[], layout: PhotoLayout): Proposal {
+/** Places the listing in the archive; files whose names the archive cannot hold are set apart. */
+function placeAll(entries: PhoneEntry[], layout: PhotoLayout): { placed: Placed[]; invalid: Placed[] } {
   const all = place(entries, layout);
-  const placed = all.filter((p) => validArchivePath(p.archivePath));
-  const invalid = all.filter((p) => !validArchivePath(p.archivePath));
-  const unchanged = new Set<string>();
-  return buildProposal(placed, invalid, unchanged, false);
+  return { placed: all.filter((p) => validArchivePath(p.archivePath)), invalid: all.filter((p) => !validArchivePath(p.archivePath)) };
+}
+
+/** Summarizes entries into sections without comparing them with any backup. */
+export function localProposal(entries: PhoneEntry[], layout: PhotoLayout): Proposal {
+  const { placed, invalid } = placeAll(entries, layout);
+  return buildProposal(placed, invalid, new Set(), false);
+}
+
+/** Compares entries with a folder of this computer (see localFolder.ts). */
+export function folderProposal(entries: PhoneEntry[], layout: PhotoLayout, unchanged: (placed: Placed[]) => ReadonlySet<string>): Proposal {
+  const { placed, invalid } = placeAll(entries, layout);
+  return buildProposal(placed, invalid, unchanged(placed), true);
 }
 
 function buildProposal(placed: Placed[], invalid: PhoneEntry[], unchanged: ReadonlySet<string>, compared: boolean): Proposal {
@@ -80,11 +89,17 @@ const shortSection: Record<SectionId, [string, string]> = {
   audio: ["audio", "audio"],
 };
 
-/** One-line Italian summary for the "Connessi ora" card. */
-export function proposalSummary(proposal: Proposal, sections: readonly SectionId[]): string {
+const ALL_SECTIONS = SECTIONS.map((s) => s.id);
+
+/**
+ * One-line Italian summary for the "Connessi ora" card. It covers every section
+ * the phone has, not only those of the last backup: a backup of the audio alone
+ * must not make the card say that everything is saved.
+ */
+export function proposalSummary(proposal: Proposal, sections: readonly SectionId[] = ALL_SECTIONS): string {
   const t = totals(proposal, sections);
-  if (proposal.compared && t.toSend === 0) return t.files === 0 ? "Nessun file nelle sezioni scelte" : "Tutto già salvato";
-  if (!proposal.compared && t.files === 0) return "Nessun file trovato";
+  if (t.files === 0) return "Nessun file trovato nelle cartelle del telefono";
+  if (proposal.compared && t.toSend === 0) return "Tutto già salvato";
   const parts: string[] = [];
   for (const s of proposal.sections) {
     if (!sections.includes(s.id)) continue;
@@ -94,7 +109,18 @@ export function proposalSummary(proposal: Proposal, sections: readonly SectionId
     parts.push(`${count} ${count === 1 ? one : many}`);
   }
   const size = bytes(proposal.compared ? t.bytesToSend : t.bytes);
-  return proposal.compared ? `${parts.join(", ")} nuovi · ${size}` : `${parts.join(", ")} · ${size}`;
+  return proposal.compared ? `Da salvare: ${parts.join(", ")} · ${size}` : `${parts.join(", ")} · ${size}`;
+}
+
+/** Sections whose files are all saved already (labels), for "Già salvati: Audio". */
+export function savedSections(proposal: Proposal): string[] {
+  if (!proposal.compared) return [];
+  return proposal.sections.filter((s) => s.files > 0 && s.toSend === 0).map((s) => s.label);
+}
+
+/** Sections with files still to save. */
+export function missingSections(proposal: Proposal): SectionId[] {
+  return proposal.sections.filter((s) => (proposal.compared ? s.toSend : s.files) > 0).map((s) => s.id);
 }
 
 /**
@@ -103,9 +129,7 @@ export function proposalSummary(proposal: Proposal, sections: readonly SectionId
  * summarized, so the user can tick and untick them without asking again.
  */
 export async function propose(device: string, entries: PhoneEntry[], prefs: Pick<BackupPrefs, "mode" | "photos">): Promise<Proposal> {
-  const all = place(entries, prefs.photos);
-  const placed = all.filter((p) => validArchivePath(p.archivePath));
-  const invalid = all.filter((p) => !validArchivePath(p.archivePath));
+  const { placed, invalid } = placeAll(entries, prefs.photos);
   const unchanged = new Set<string>();
   const compared = prefs.mode === "plain";
   if (compared) {

@@ -28,7 +28,7 @@ func newPlainEnv(t *testing.T) (*env, string) {
 		}, log)
 		lib := service.NewLibrary(st, libDir, log)
 		svc.Uploads, svc.Library = uploads, lib
-		svc.Devices = service.NewDevices(st, st, nil, nil, libDir, log)
+		svc.Devices = service.NewDevices(st, st, nil, nil, libDir, log, nil)
 		jm.Register("library_verify", service.LibraryVerifyJob{Library: lib})
 		jm.RegisterInternal(service.UploadBackupKind, service.UploadBackupJob{Uploads: uploads, Library: lib})
 	}})

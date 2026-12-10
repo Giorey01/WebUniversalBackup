@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"github.com/giorey01/webuniversalbackup/internal/domain"
 	"github.com/giorey01/webuniversalbackup/internal/httpapi"
 	"github.com/giorey01/webuniversalbackup/internal/jobs"
+	"github.com/giorey01/webuniversalbackup/internal/rclone"
 	"github.com/giorey01/webuniversalbackup/internal/service"
 	"github.com/giorey01/webuniversalbackup/internal/store"
 	"github.com/giorey01/webuniversalbackup/internal/vault"
@@ -114,9 +116,10 @@ func serve() error {
 		service.ResticOpener(cfg.ResticBin, filepath.Join(cfg.DataDir, "cache")),
 		filepath.Join(cfg.DataDir, "repos"))
 	accounts.OnUserDeleted(repos)
+	jm := jobs.NewManager(st, log, cfg.Workers)
 	snapshots := service.NewSnapshots(repos)
 	library := service.NewLibrary(st, cfg.LibraryDir, log)
-	devices := service.NewDevices(st, st, snapshots, repos, cfg.LibraryDir, log)
+	devices := service.NewDevices(st, st, snapshots, repos, cfg.LibraryDir, log, jm)
 	presence := service.NewPresence(st, 15*time.Second)
 	wifi := startAndroidWiFi(ctx, cfg, st, presence, log)
 	// Before any job runs: finish or undo plain imports a crash interrupted.
@@ -125,7 +128,6 @@ func serve() error {
 	}
 	accounts.OnUserDeleted(library)
 
-	jm := jobs.NewManager(st, log, cfg.Workers)
 	uploads := service.NewUploads(st, jm, service.UploadsConfig{
 		StagingDir:   filepath.Join(cfg.DataDir, "staging"),
 		MaxFileSize:  cfg.MaxFileSize,
@@ -140,10 +142,22 @@ func serve() error {
 		}
 	}
 
+	// Cloud accounts, when rclone is installed.
+	var rc service.Rclone
+	if _, err := exec.LookPath(cfg.RcloneBin); err == nil {
+		rc = rclone.Runner{Bin: cfg.RcloneBin}
+	} else {
+		log.Info("rclone not found: cloud backups are off", "bin", cfg.RcloneBin)
+	}
+	clouds := service.NewClouds(service.CloudsDeps{Store: st, Devices: st, Vault: v, Rclone: rc, Jobs: jm,
+		Library: library, TmpDir: filepath.Join(cfg.DataDir, "rclone"), Log: log})
+
 	// Job kinds.
 	jm.Register("diagnostics", jobs.Diagnostics{ResticBin: cfg.ResticBin, DataDir: cfg.DataDir})
 	jm.Register("repo_maintenance", service.MaintenanceJob{Repos: repos})
 	jm.Register("library_verify", service.LibraryVerifyJob{Library: library})
+	jm.RegisterInternal(service.CloudBackupKind, service.CloudBackupJob{Clouds: clouds})
+	jm.RegisterInternal(service.DeviceEraseKind, service.DeviceEraseJob{Devices: st, Library: library, Repos: repos})
 	jm.RegisterInternal(service.UploadBackupKind, service.UploadBackupJob{Uploads: uploads, Repos: repos, Library: library})
 	waitWorkers, err := jm.Start(ctx)
 	if err != nil {
@@ -151,7 +165,7 @@ func serve() error {
 	}
 
 	srv := httpapi.New(cfg, httpapi.Services{
-		Accounts: accounts, Jobs: jm, Uploads: uploads, Snapshots: snapshots, Library: library, Devices: devices, Presence: presence, WiFi: wifi, Health: st,
+		Accounts: accounts, Jobs: jm, Uploads: uploads, Snapshots: snapshots, Library: library, Devices: devices, Presence: presence, WiFi: wifi, Clouds: clouds, Health: st,
 		Agents: httpapi.AgentDownloads(cfg.AgentDir),
 		Web:    web.Files(),
 	}, log, version)

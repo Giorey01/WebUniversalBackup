@@ -31,7 +31,7 @@ const eta = computed(() => {
 const steps = computed(() => {
   if (job?.kind !== "upload_backup") return [];
   const phase = p.value.phase ?? "";
-  const at = job.status === "queued" ? 1 : phase === "done" ? 3 : ["storing", "backing up"].includes(phase) ? 2 : 1;
+  const at = phase === "receiving" ? 0 : job.status === "queued" ? 1 : phase === "done" ? 3 : ["storing", "backing up"].includes(phase) ? 2 : 1;
   const names = ["1. File ricevuti", "2. Preparazione", dry.value ? "3. Confronto" : "3. Salvataggio", "4. Conclusione"];
   return names.map((label, i) => ({
     label,

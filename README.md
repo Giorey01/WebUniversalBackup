@@ -108,6 +108,57 @@ associato, scegli tu a quale collegarlo. Tre modi, da *Collega un telefono*:
 
 iPhone: in arrivo.
 
+### Backup smart dal telefono via cavo
+
+Con il telefono collegato via cavo a questo computer, la card in **Connessi ora**
+dice cosa manca nel backup («Da salvare: 120 foto/video, 3 documenti · 1,2 GB»).
+*Avvia backup* apre la finestra con:
+
+- **Dove salvare**: *Sul server* (copia semplice o cifrato) oppure *Su questo PC*,
+  in una cartella scelta da te (Chrome o Edge). Nella cartella del PC il programma
+  crea una sottocartella per dispositivo e tiene l'indice `.wub-local.json`: le
+  volte dopo copia solo i file nuovi o cambiati.
+- **Cosa salvare**: foto e video, media delle chat, documenti, download, audio;
+  *Seleziona tutto ciò che manca* sceglie le sezioni non ancora salvate.
+- **Opzioni**: tipo di backup sul server e foto per album o tutte insieme.
+
+Il telefono viene solo letto: il programma non scrive e non cancella mai niente
+sul telefono. Il backup continua se cambi pagina; la card mostra l'avanzamento e
+*Mostra backup* riapre la finestra.
+
+### Eliminare backup
+
+- **Singoli file**: in *Archivio* selezionali e premi *Elimina*. Spariscono dal
+  server con le loro versioni precedenti.
+- **Un dispositivo intero**: nella Panoramica, l'icona del cestino sulla card del
+  dispositivo. Scegli se eliminare la copia semplice, i backup cifrati o entrambi
+  (e togliere il dispositivo dall'elenco); per confermare scrivi il suo nome.
+
+Il telefono non viene toccato. L'eliminazione non si può annullare.
+
+### Servizi Cloud (iCloud, Google Drive, OneDrive, Dropbox)
+
+La pagina **Servizi Cloud** collega un account e il server lo copia nell'archivio
+con [rclone](https://rclone.org) (già nell'immagine Docker). Ogni account compare
+nell'archivio come un dispositivo con il suo nome, in copia semplice: i file
+cambiati sul cloud sostituiscono quelli vecchi, che restano in `.wub/versions/`.
+Il server **non cancella mai niente**, né sul cloud né nell'archivio.
+
+- **iCloud Foto e iCloud Drive**: Apple ID e password, poi il codice di verifica
+  che arriva sui dispositivi Apple. Sull'iPhone devono essere attivo *Accedi ai
+  dati di iCloud sul web* e disattivata la *Protezione avanzata dei dati*. Apple
+  chiede di ripetere l'accesso ogni qualche settimana.
+- **Google Drive, OneDrive, Dropbox**: il server non ha un browser, quindi la
+  pagina mostra un comando `rclone authorize …` da lanciare su un computer con
+  rclone installato; si incolla il risultato. Google sta ritirando l'accesso
+  condiviso di rclone nel 2026: per un collegamento duraturo crea un tuo client ID.
+- **Google Foto**: non disponibile, perché Google non permette più alle app di
+  scaricare la libreria. Usa Google Takeout e carica l'archivio da *Carica*.
+
+Le credenziali restano sul server cifrate con la master key; la password Apple
+serve solo al collegamento. *Backup ora* avvia la copia (lavoro `cloud_backup`);
+*Cartella* limita la copia a una cartella dell'account.
+
 ## Chi può leggere i backup
 
 Ogni utente ha un repository restic separato, cifrato con una password casuale.
@@ -163,6 +214,10 @@ manutenzione non elimina mai backup da sola: con i caricamenti granulari ogni
 backup contiene file diversi, e una politica di conservazione automatica farebbe
 perdere dati.
 
+Altri lavori partono dalla loro risorsa: `upload_backup` (`POST /v1/uploads/{id}/commit`),
+`device_erase` (`POST /v1/devices/{id}/erase`) e `cloud_backup`
+(`POST /v1/cloud/accounts/{id}/backup`).
+
 ## Configurazione
 
 | Variabile | Default | Descrizione |
@@ -184,6 +239,7 @@ perdere dati.
 | `WUB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `WUB_ANDROID_WIFI` | `on` | Cerca i telefoni Android abbinati sul Wi-Fi di casa (serve `adb` e la rete dell'host) |
 | `WUB_ADB_BIN` | `adb` | Eseguibile adb (nell'immagine Docker c'è già) |
+| `WUB_RCLONE_BIN` | `rclone` | Eseguibile rclone per i Servizi Cloud (nell'immagine Docker c'è già); se manca i Servizi Cloud sono disattivati |
 | `WUB_AGENT_DIR` | `/usr/local/share/wub-agent` | Cartella con l'agente desktop offerto per il download |
 
 ## Sicurezza

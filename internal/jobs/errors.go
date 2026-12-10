@@ -46,7 +46,17 @@ func isInternal(err error) bool {
 
 // logMessage is the error text for the server log: like err.Error(), but file
 // errors keep their operation and cause without the file name.
+// LogSafe is an error whose message may hold file names: the log gets LogText instead.
+type LogSafe interface {
+	error
+	LogText() string
+}
+
 func logMessage(err error) string {
+	var safe LogSafe
+	if errors.As(err, &safe) {
+		return safe.LogText()
+	}
 	var pathErr *fs.PathError
 	if errors.As(err, &pathErr) {
 		return "file " + pathErr.Op + ": " + pathErr.Err.Error()

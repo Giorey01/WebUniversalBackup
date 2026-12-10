@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from "vue";
-import type { LibraryFile } from "../api/client";
+import { api, unwrap, errorText, type LibraryFile } from "../api/client";
 import { bytes, categoryIcon, categoryLabel, shortDate } from "../lib/format";
 import Icon from "./Icon.vue";
 
@@ -13,7 +13,7 @@ const { device, files, total, pending = false, scope } = defineProps<{
   pending?: boolean;
   scope: string;
 }>();
-const emit = defineEmits<{ loadMore: [] }>();
+const emit = defineEmits<{ loadMore: []; deleted: [] }>();
 
 const selected = shallowRef<ReadonlySet<string>>(new Set());
 watch(() => scope, () => (selected.value = new Set()));
@@ -39,7 +39,7 @@ const rows = computed(() =>
 const allChecked = computed(() => files.length > 0 && files.every((f) => selected.value.has(f.path)));
 const selectedBytes = computed(() => files.reduce((n, f) => (selected.value.has(f.path) ? n + f.size : n), 0));
 const selectionText = computed(() =>
-  selected.value.size ? `${selected.value.size} selezionati · ${bytes(selectedBytes.value)}` : "Seleziona i file da scaricare insieme",
+  selected.value.size ? `${selected.value.size} selezionati · ${bytes(selectedBytes.value)}` : "Seleziona i file da scaricare o eliminare",
 );
 
 function toggleAll() {
@@ -52,6 +52,26 @@ function toggle(path: string) {
   const s = new Set(selected.value);
   s.has(path) ? s.delete(path) : s.add(path);
   selected.value = s;
+}
+
+const deleting = shallowRef(false);
+const deleteError = shallowRef("");
+
+/** Deletes the selected files from the server's plain copy, after a confirmation. */
+async function deleteSelected() {
+  const n = selected.value.size;
+  if (!n || !confirm(`Eliminare dal server ${n} file (${bytes(selectedBytes.value)}) con le loro versioni precedenti? Non si può annullare.`)) return;
+  deleting.value = true;
+  deleteError.value = "";
+  try {
+    await unwrap(api.POST("/v1/library/{device}/delete", { params: { path: { device } }, body: { paths: [...selected.value] } }));
+    selected.value = new Set();
+    emit("deleted");
+  } catch (e) {
+    deleteError.value = errorText(e);
+  } finally {
+    deleting.value = false;
+  }
 }
 
 // A regular form post lets the browser save a large zip without holding it in memory.
@@ -75,8 +95,12 @@ function downloadSelected() {
 <template>
   <div class="selection-bar">
     <span class="body-sm">{{ selectionText }}</span>
-    <button class="small" :disabled="!selected.size" @click="downloadSelected"><Icon name="download" :size="16" />Scarica selezionati</button>
+    <span class="row flush">
+      <button class="small danger" :disabled="!selected.size || deleting" @click="deleteSelected"><Icon name="trash" :size="16" />Elimina</button>
+      <button class="small" :disabled="!selected.size" @click="downloadSelected"><Icon name="download" :size="16" />Scarica selezionati</button>
+    </span>
   </div>
+  <p v-if="deleteError" class="error body-sm">{{ deleteError }}</p>
   <div class="table-wrap">
     <table class="data">
       <thead>

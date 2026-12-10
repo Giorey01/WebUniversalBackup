@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fake } from "../test/fakeApi";
-import { localProposal, prepareUpload, proposalSummary, propose, savePrefs, sendMissing, totals } from "./phoneBackup";
+import { localProposal, missingSections, prepareUpload, savedSections, proposalSummary, propose, savePrefs, sendMissing, totals } from "./phoneBackup";
 import type { BackupPrefs, PhoneEntry, Placed } from "./phoneSections";
 import type { FileSource } from "./uploader";
 
@@ -43,8 +43,20 @@ describe("phoneBackup", () => {
     expect(docs).toMatchObject({ files: 1, bytes: 100, toSend: 1, bytesToSend: 100 });
 
     expect(totals(prop, ["photos", "documents"])).toEqual({ files: 3, bytes: 800, toSend: 2, bytesToSend: 300 });
-    expect(proposalSummary(prop, ["photos", "documents"])).toBe("1 foto/video, 1 documento nuovi · 300 B");
-    expect(proposalSummary(prop, ["audio"])).toBe("Nessun file nelle sezioni scelte");
+    expect(proposalSummary(prop, ["photos", "documents"])).toBe("Da salvare: 1 foto/video, 1 documento · 300 B");
+    expect(proposalSummary(prop, ["audio"])).toBe("Nessun file trovato nelle cartelle del telefono");
+  });
+
+  it("never says everything is saved when only some sections were backed up", async () => {
+    // The last backup saved the audio only: photos are still missing.
+    fake.on("POST", "/v1/library/{device}/plan", (req) => ({
+      status: 200,
+      body: { files: req.body.files.map((f: { path: string }) => ({ path: f.path, action: f.path.startsWith("Audio/") ? "unchanged" : "new" })), summary: {} },
+    }));
+    const prop = await propose("Pixel", [entry("Music/a.mp3", 10), entry("DCIM/Camera/b.jpg", 20)], { mode: "plain", photos: "album" });
+    expect(proposalSummary(prop)).toBe("Da salvare: 1 foto/video · 20 B");
+    expect(savedSections(prop)).toEqual(["Audio"]);
+    expect(missingSections(prop)).toEqual(["photos"]);
   });
 
   it("treats 404 from plan as an empty archive and skips plan in encrypted mode", async () => {

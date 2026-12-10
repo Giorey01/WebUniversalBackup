@@ -232,3 +232,8 @@ type libraryFilesResponse struct {
 	Files []libraryFileJSON `json:"files"`
 	Total int               `json:"total"`
 }
+
+type removeResultJSON struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+}

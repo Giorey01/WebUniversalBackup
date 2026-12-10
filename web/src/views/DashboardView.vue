@@ -1,24 +1,61 @@
 <script setup lang="ts">
 import { computed, onMounted, useTemplateRef } from "vue";
+import { useRouter } from "vue-router";
 import { errorText } from "../api/client";
 import { useJobs } from "../lib/jobs";
 import { overview, refreshOverview } from "../lib/overview";
-import { activeStatuses, bytes } from "../lib/format";
+import { activeStatuses, bytes, relativeDay } from "../lib/format";
 import { savedTheme, themes } from "../lib/theme";
 import ActiveJobCard from "../components/ActiveJobCard.vue";
 import DeviceCard from "../components/DeviceCard.vue";
 import DeviceDialog from "../components/DeviceDialog.vue";
+import EraseDeviceDialog from "../components/EraseDeviceDialog.vue";
 import ConnectPhoneDialog from "../components/ConnectPhoneDialog.vue";
 import LivePhones from "../components/LivePhones.vue";
 import { live, liveByDevice } from "../lib/live";
+import { backup, stop as stopPhoneBackup } from "../lib/phoneBackupSession";
+import type { JobLike } from "../lib/jobResult";
 import StorageBreakdown from "../components/StorageBreakdown.vue";
+import { cloud, providerInfo, providerLabel, refreshCloud } from "../lib/cloud";
 import Icon from "../components/Icon.vue";
 
 const { jobs, active, speed, cancel, error } = useJobs({ limit: 10 });
 const last = computed(() => jobs.value.find((j) => !activeStatuses.includes(j.status)) ?? null);
+
+// A phone copying from this browser has no server job until its files arrive:
+// show it here too, so «Nessun backup in corso» is never shown while it runs.
+const PHONE_RUN = "phone-in-browser";
+const shown = computed<JobLike | null>(() => {
+  if (active.value) return active.value;
+  if (backup.phase.value !== "sending") return null;
+  const p = backup.progress.value;
+  const now = new Date().toISOString();
+  return {
+    id: PHONE_RUN,
+    kind: "upload_backup",
+    status: "running",
+    params: { device: backup.device.value?.name ?? "" },
+    progress: { phase: "receiving", bytes_done: p.sent, bytes_total: p.total, done: p.done, total: p.files, unit: "files" },
+    created_at: now,
+    updated_at: now,
+  };
+});
+function onCancel(j: JobLike) {
+  if (j.id === PHONE_RUN) stopPhoneBackup();
+  else cancel(j);
+}
 const themeLabel = themes.find((t) => t.id === savedTheme())?.label ?? "Tema";
 const dialog = useTemplateRef<InstanceType<typeof DeviceDialog>>("dialog");
+const eraseDialog = useTemplateRef<InstanceType<typeof EraseDeviceDialog>>("eraseDialog");
 const connect = useTemplateRef<InstanceType<typeof ConnectPhoneDialog>>("connect");
+const livePhones = useTemplateRef<InstanceType<typeof LivePhones>>("livePhones");
+const router = useRouter();
+
+// With a phone on this computer's USB, the main button backs it up; otherwise it
+// opens the upload of files chosen by hand.
+function backupNow() {
+  if (!livePhones.value?.startFirst()) router.push("/carica");
+}
 const connected = computed(() => {
   void live.devices;
   return liveByDevice();
@@ -26,7 +63,10 @@ const connected = computed(() => {
 
 // Load again on every visit: after turning on two-factor authentication the
 // overview that failed with mfa_enrollment_required now loads.
-onMounted(() => refreshOverview().catch(() => {}));
+onMounted(() => {
+  refreshOverview().catch(() => {});
+  void refreshCloud();
+});
 const loadError = computed(() => overview.error);
 const needsMFA = computed(() => loadError.value?.code === "mfa_enrollment_required");
 
@@ -47,15 +87,15 @@ const deviceCount = computed(() => {
     </div>
     <div class="page-actions">
       <RouterLink to="/impostazioni" class="button outline"><Icon name="palette" :size="18" class="accent" />{{ themeLabel }}</RouterLink>
-      <RouterLink to="/carica" class="button"><Icon name="sync" :size="20" />Avvia backup ora</RouterLink>
+      <button type="button" class="button" @click="backupNow"><Icon name="sync" :size="20" />Avvia backup ora</button>
     </div>
   </header>
 
   <div class="stack">
     <p v-if="error" class="error">{{ error }}</p>
-    <ActiveJobCard :job="active" :last="last" :speed="speed" @cancel="cancel" />
+    <ActiveJobCard :job="shown" :last="last" :speed="speed" @cancel="onCancel" />
 
-    <LivePhones @connect="connect?.open()" />
+    <LivePhones ref="livePhones" @connect="connect?.open()" />
 
     <div class="dash-grid">
       <section>
@@ -72,7 +112,7 @@ const deviceCount = computed(() => {
             <p class="error">Impossibile caricare i dispositivi: {{ errorText(loadError) }}</p>
           </div>
           <div v-else-if="!overview.devices" class="panel body-sm">Caricamento dei dispositivi…</div>
-          <DeviceCard v-for="d in overview.devices ?? []" :key="d.id" :device="d" :live="connected.get(d.id)" @edit="dialog?.open($event)" />
+          <DeviceCard v-for="d in overview.devices ?? []" :key="d.id" :device="d" :live="connected.get(d.id)" @edit="dialog?.open($event)" @erase="eraseDialog?.open($event)" />
           <div class="add-card">
             <span class="tile sm"><Icon name="plus" :size="20" /></span>
             <div class="title-md">Aggiungi un telefono</div>
@@ -88,22 +128,34 @@ const deviceCount = computed(() => {
       </section>
 
       <aside>
-        <div class="section-title"><h2>Servizi Cloud</h2><span>In arrivo</span></div>
+        <div class="section-title"><h2>Servizi Cloud</h2><RouterLink to="/cloud" class="link-strong">Gestisci</RouterLink></div>
         <div class="stack">
-          <article class="panel soon-card">
+          <article v-for="a in cloud.accounts" :key="a.id" class="panel">
             <div class="dev-head">
-              <span class="tile sm"><Icon name="cloud" :size="20" /></span>
-              <div class="who"><div class="title-md">iCloud Foto e Drive</div><div class="body-sm">Il server scarica la libreria di iCloud</div></div>
-              <span class="badge soon">In arrivo</span>
+              <span class="tile sm"><Icon :name="providerInfo[a.provider]?.icon ?? 'cloud'" :size="20" /></span>
+              <div class="who">
+                <div class="title-md">{{ a.name }}</div>
+                <div class="body-sm">{{ providerLabel(a.provider) }} · {{ a.last_backup_at ? `ultimo backup ${relativeDay(a.last_backup_at)}` : "nessun backup ancora" }}</div>
+              </div>
+              <RouterLink :to="`/archivio/${encodeURIComponent(a.name)}`" class="button ghost small">Archivio</RouterLink>
             </div>
           </article>
-          <article class="panel soon-card">
-            <div class="dev-head">
-              <span class="tile sm rose"><Icon name="image" :size="20" /></span>
-              <div class="who"><div class="title-md">Google Foto e Drive</div><div class="body-sm">Copia delle foto e dei file di Google</div></div>
-              <span class="badge soon">In arrivo</span>
-            </div>
-          </article>
+          <RouterLink v-if="!cloud.accounts.length" to="/cloud?collega=icloud_photos" class="panel cloud-cta">
+            <span class="tile sm"><Icon name="cloud" :size="20" /></span>
+            <span class="who">
+              <span class="title-md">iCloud Foto e Drive</span><br />
+              <span class="body-sm">Il server copia la libreria di iCloud nell'archivio</span>
+            </span>
+            <span class="badge">Collega</span>
+          </RouterLink>
+          <RouterLink v-if="!cloud.accounts.length" to="/cloud?collega=google_drive" class="panel cloud-cta">
+            <span class="tile sm rose"><Icon name="folder" :size="20" /></span>
+            <span class="who">
+              <span class="title-md">Google Drive, OneDrive, Dropbox</span><br />
+              <span class="body-sm">Copia dei file dei servizi cloud</span>
+            </span>
+            <span class="badge">Collega</span>
+          </RouterLink>
           <article class="panel">
             <div class="kv"><span class="title-md strong">Spazio di Archiviazione</span><span v-if="storage" class="mono-md">{{ bytes(storage.used_by_you) }} / {{ bytes(storage.disk_total) }}</span></div>
             <template v-if="storage">
@@ -117,6 +169,7 @@ const deviceCount = computed(() => {
     </div>
   </div>
   <DeviceDialog ref="dialog" />
+  <EraseDeviceDialog ref="eraseDialog" />
   <ConnectPhoneDialog ref="connect" />
 </template>
 
@@ -131,5 +184,7 @@ const deviceCount = computed(() => {
   border: 1.5px dashed var(--outline-variant); border-radius: var(--r-xl); padding: var(--gap-lg);
   display: flex; flex-direction: column; gap: var(--gap-sm); align-items: flex-start;
 }
-.soon-card { opacity: 0.85; }
+.cloud-cta { display: flex; align-items: center; gap: var(--gap-sm); color: inherit; text-decoration: none; }
+.cloud-cta:hover { border-color: var(--primary); }
+.cloud-cta .who { flex: 1; }
 </style>

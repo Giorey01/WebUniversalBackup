@@ -20,6 +20,10 @@ export type StorageInfo = paths["/v1/storage"]["get"]["responses"]["200"]["conte
 export type StorageMode = "encrypted" | "plain";
 export type Session = components["schemas"]["Session"];
 export type APIToken = components["schemas"]["APIToken"];
+export type CloudAccount = components["schemas"]["CloudAccount"];
+export type CloudProvider = components["schemas"]["CloudProvider"];
+export type CloudStep = components["schemas"]["CloudStep"];
+export type CloudQuestion = NonNullable<CloudStep["question"]>;
 
 // The browser sends the session cookie; the server checks the Origin header.
 export const api = createClient<paths>({ baseUrl: "", credentials: "same-origin" });
@@ -38,6 +42,13 @@ export class ApiError extends Error {
 // Italian text for the codes a user can meet; others show the API's English message.
 const messages: Record<string, string> = {
   invalid_credentials: "Email o password errate.",
+  name_taken: "Un dispositivo o un account cloud ha già questo nome: scegline un altro.",
+  not_connected: "Completa prima il collegamento dell'account.",
+  not_connecting: "Questo account è già collegato.",
+  invalid_folder: "La cartella non è valida.",
+  cloud_unavailable: "I backup dal cloud non sono disponibili su questo server.",
+  nothing_to_erase: "Scegli cosa eliminare.",
+  erase_all_to_forget: "Per togliere il dispositivo dall'elenco elimina sia la copia semplice sia i backup cifrati.",
   too_many_attempts: "Troppi tentativi falliti. Riprova tra qualche minuto.",
   account_disabled: "Questo account è disattivato. Chiedi all'amministratore.",
   mfa_required: "Inserisci il codice dell'app di autenticazione.",

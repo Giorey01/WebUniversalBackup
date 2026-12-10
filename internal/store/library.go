@@ -213,3 +213,64 @@ func (s *Store) LibraryVersions(ctx context.Context, userID, device, path string
 	}
 	return out, rows.Err()
 }
+
+// DeleteLibraryFiles forgets files of a user's device, with their older versions.
+func (s *Store) DeleteLibraryFiles(ctx context.Context, userID, device string, paths []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	const batch = 500
+	for start := 0; start < len(paths); start += batch {
+		part := paths[start:min(start+batch, len(paths))]
+		args := []any{userID, device}
+		for _, p := range part {
+			args = append(args, p)
+		}
+		in := `(?` + strings.Repeat(`, ?`, len(part)-1) + `)`
+		for _, table := range []string{"library_files", "library_versions"} {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE user_id = ? AND device = ? AND path IN `+in, args...); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// DeleteLibraryDevice forgets every file of a user's device, with versions and pending imports.
+func (s *Store) DeleteLibraryDevice(ctx context.Context, userID, device string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, table := range []string{"library_files", "library_versions", "library_pending"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE user_id = ? AND device = ?`, userID, device); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// AllLibraryVersions lists the kept older copies of every file of a user's device.
+func (s *Store) AllLibraryVersions(ctx context.Context, userID, device string) ([]domain.LibraryVersion, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT user_id, device, path, stored_path, size, mtime, sha256, archived_at
+		FROM library_versions WHERE user_id = ? AND device = ?`, userID, device)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.LibraryVersion
+	for rows.Next() {
+		var v domain.LibraryVersion
+		var mtime, archived string
+		if err := rows.Scan(&v.UserID, &v.Device, &v.Path, &v.StoredPath, &v.Size, &mtime, &v.SHA256, &archived); err != nil {
+			return nil, err
+		}
+		v.ModTime, v.ArchivedAt = parseTime(mtime), parseTime(archived)
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}

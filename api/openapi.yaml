@@ -895,6 +895,198 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /v1/devices/{id}/erase:
+    post:
+      operationId: eraseDevice
+      summary: Delete a device's backups
+      description: |
+        Starts a `device_erase` job and returns it. `plain` deletes the device's plain
+        copy (files, older versions, checksums); `encrypted` forgets its encrypted
+        backups and frees their space (prune). `forget` also removes the device from
+        the list and needs both. Nothing else is deleted: other devices are not touched.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                plain: { type: boolean, default: false }
+                encrypted: { type: boolean, default: false }
+                forget: { type: boolean, default: false }
+      responses:
+        "202":
+          description: The deletion job
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/cloud:
+    get:
+      operationId: getCloud
+      summary: Cloud services offered and your connected accounts
+      description: |
+        The server copies cloud accounts (iCloud Photos and Drive, Google Drive,
+        OneDrive, Dropbox) with rclone. `available` is false when rclone is not
+        installed; `unavailable_reason` says why.
+      responses:
+        "200":
+          description: Providers and accounts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, unavailable_reason, providers, accounts]
+                properties:
+                  available: { type: boolean }
+                  unavailable_reason: { type: string }
+                  providers:
+                    type: array
+                    items: { $ref: "#/components/schemas/CloudProvider" }
+                  accounts:
+                    type: array
+                    items: { $ref: "#/components/schemas/CloudAccount" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/cloud/accounts:
+    post:
+      operationId: connectCloudAccount
+      summary: Start connecting a cloud account
+      description: |
+        Creates the account with the provider's `fields` (for iCloud: `apple_id` and
+        `password`) and returns rclone's first question, if any (for iCloud the
+        two-factor code; for OAuth services the token made by `rclone authorize`).
+        Answer with `POST /v1/cloud/accounts/{id}/answer` until no question is left.
+        The name is also the device name of its backups in the archive. Credentials
+        are kept sealed with the master key and never returned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, provider]
+              properties:
+                name: { type: string, maxLength: 64 }
+                provider: { type: string }
+                fields:
+                  type: object
+                  additionalProperties: { type: string }
+                folder: { type: string, description: Folder of the account to copy; empty for all of it. }
+      responses:
+        "201":
+          description: The account and the next question
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CloudStep" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/cloud/accounts/{id}:
+    patch:
+      operationId: updateCloudAccount
+      summary: Choose the folder of the account to copy
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                folder: { type: string, description: Empty for all of the account. }
+      responses:
+        "200":
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CloudAccount" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteCloudAccount
+      summary: Disconnect a cloud account
+      description: |
+        Forgets the account and its credentials. Its backups stay in the archive
+        under the account's name; delete them with `POST /v1/devices/{id}/erase`.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "204": { description: Disconnected }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/cloud/accounts/{id}/answer:
+    post:
+      operationId: answerCloudQuestion
+      summary: Answer the pending question while connecting
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer]
+              properties:
+                answer: { type: string }
+      responses:
+        "200":
+          description: The account and the next question, if any
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CloudStep" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/cloud/accounts/{id}/backup:
+    post:
+      operationId: backupCloudAccount
+      summary: Copy the account into the archive now
+      description: |
+        Starts a `cloud_backup` job: new and changed files go to the plain copy of
+        the device named like the account; the previous copy of a changed file is
+        kept as a version. Nothing is deleted, on the server or in the cloud.
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "202":
+          description: The backup job
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/storage:
     get:
       operationId: getStorage
@@ -992,6 +1184,43 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
+
+  /v1/library/{device}/delete:
+    post:
+      operationId: deleteLibraryFiles
+      summary: Delete files and folders of a device's plain copy
+      description: |
+        Paths are relative to the device folder; a folder deletes everything under it.
+        The older versions kept of each file are deleted too. At most 10000 paths.
+      parameters:
+        - $ref: "#/components/parameters/Device"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paths]
+              properties:
+                paths:
+                  type: array
+                  items: { type: string }
+      responses:
+        "200":
+          description: What was deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files, bytes]
+                properties:
+                  files: { type: integer }
+                  bytes: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
 
   /v1/library:
     get:
@@ -1499,7 +1728,9 @@ components:
             `diagnostics` checks that the server can run backups.
             `repo_maintenance` verifies your repository and, with `prune`, frees the
             space of deleted backups. It never deletes backups by itself.
-            Upload backups (`upload_backup`) start with `POST /v1/uploads/{id}/commit`.
+            Upload backups (`upload_backup`) start with `POST /v1/uploads/{id}/commit`,
+            device deletions (`device_erase`) with `POST /v1/devices/{id}/erase`,
+            cloud copies (`cloud_backup`) with `POST /v1/cloud/accounts/{id}/backup`.
         params:
           type: object
           additionalProperties: true
@@ -1775,6 +2006,71 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Exclusion" }
 
+    CloudProvider:
+      type: object
+      required: [id, label, fields, oauth]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        oauth: { type: boolean, description: The last question asks for a token made by `rclone authorize`. }
+        fields:
+          type: array
+          items:
+            type: object
+            required: [name, label, secret]
+            properties:
+              name: { type: string }
+              label: { type: string }
+              secret: { type: boolean }
+
+    CloudAccount:
+      type: object
+      required: [id, name, provider, status, folder, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        provider: { type: string }
+        status: { type: string, enum: [connecting, ready] }
+        folder: { type: string }
+        created_at: { type: string, format: date-time }
+        last_backup_at: { type: string, format: date-time }
+
+    CloudStep:
+      type: object
+      required: [account]
+      properties:
+        account: { $ref: "#/components/schemas/CloudAccount" }
+        error: { type: string, description: "rclone did not accept the last answer. Without `question`, ask the last question again." }
+        question:
+          type: object
+          description: Absent when the account is connected.
+          required: [name, help, type, default, examples, password, required, exclusive]
+          properties:
+            name: { type: string, description: "rclone's option name, e.g. config_2fa or config_token." }
+            help: { type: string }
+            type: { type: string }
+            default: { type: string }
+            password: { type: boolean }
+            required: { type: boolean }
+            exclusive: { type: boolean, description: Only one of the examples is accepted. }
+            examples:
+              type: array
+              items:
+                type: object
+                required: [value, help]
+                properties:
+                  value: { type: string }
+                  help: { type: string }
+
+    DeviceEraseResult:
+      type: object
+      properties:
+        device: { type: string }
+        plain_files: { type: integer, description: Plain files deleted. }
+        plain_bytes: { type: integer }
+        snapshots: { type: integer, description: Encrypted backups forgotten. }
+        forgotten: { type: boolean, description: The device was removed from the list. }
+
     Job:
       type: object
       required: [id, kind, status, params, progress, created_at, updated_at]
@@ -1788,7 +2084,8 @@ components:
           description: |
             Present when the job succeeded. Its shape depends on `kind`:
             `upload_backup` → UploadBackupResult, `library_verify` → LibraryVerifyResult,
-            `repo_maintenance` → RepoMaintenanceResult, `diagnostics` → DiagnosticsResult.
+            `repo_maintenance` → RepoMaintenanceResult, `diagnostics` → DiagnosticsResult,
+            `device_erase` → DeviceEraseResult, `cloud_backup` → UploadBackupResult (plain).
             Every field may be missing in results of jobs that ran on older versions.
             `exclusions` lists what was not included; it makes the status
             `succeeded_with_exclusions`.
@@ -1797,6 +2094,7 @@ components:
             - $ref: "#/components/schemas/LibraryVerifyResult"
             - $ref: "#/components/schemas/RepoMaintenanceResult"
             - $ref: "#/components/schemas/DiagnosticsResult"
+            - $ref: "#/components/schemas/DeviceEraseResult"
         error:
           type: string
           description: Present when the job failed or was interrupted.

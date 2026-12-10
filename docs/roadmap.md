@@ -14,6 +14,13 @@ telefono, mostra cosa c'è di nuovo e, con un clic, ne fa il backup.
 - [x] Backup smart via cavo al PC dal browser (WebUSB): scansione automatica delle
       sezioni, proposta su «Connessi ora», finestra «Che backup vuoi fare?» con
       preferenze ricordate per dispositivo, simulazione e upload diretto via adb.
+- [x] Scelta della destinazione: sul server oppure in una cartella di questo PC
+      (File System Access API, copia incrementale con indice `.wub-local.json`).
+- [x] Il backup continua cambiando pagina; avanzamento sulla card e nella Panoramica.
+- [x] Eliminazione di file dall'Archivio e di interi dispositivi dalla Panoramica
+      (copia semplice, backup cifrati, voce nell'elenco).
+- [x] Servizi Cloud con rclone: iCloud Foto, iCloud Drive (2FA), Google Drive,
+      OneDrive, Dropbox (token da `rclone authorize`); copia nell'archivio come dispositivo.
 - [ ] Backup smart senza browser aperto (agente `wub-agent` e Wi-Fi dal server).
 
 ## Decisioni prese
@@ -110,7 +117,9 @@ percorsi, stesso confronto con l'ultimo backup.
 ### Fase 4: oltre
 - [ ] Contatti, SMS, registro chiamate, se affidabili.
 - [ ] iPhone e iPad tramite agente (backup completo cifrato).
-- [ ] iCloud Foto, Google Takeout, storage remoto.
+- [x] iCloud Foto e Drive, Google Drive, OneDrive, Dropbox (rclone, sezione Servizi Cloud).
+- [ ] Backup cloud pianificati (ogni notte) e rinnovo dell'accesso iCloud segnalato.
+- [ ] Importazione di Google Takeout; copia dell'archivio su storage remoto.
 
 ## Decisioni confermate
 

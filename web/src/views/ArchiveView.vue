@@ -37,7 +37,7 @@ watch(query, (q, _old, onCleanup) => {
   onCleanup(() => clearTimeout(timer));
 });
 
-const { files, total, pending, error, loadMore } = useLibraryFiles(() => ({
+const { files, total, pending, error, loadMore, reload } = useLibraryFiles(() => ({
   device: view.value === "chiaro" ? name.value : undefined,
   category: category.value,
   query: appliedQuery.value,
@@ -78,13 +78,17 @@ function setQuery(q: Record<string, string | undefined>) {
 }
 
 const onSnapshotsChanged = () => refreshOverview().catch(() => {});
+const onFilesDeleted = () => {
+  void reload();
+  refreshOverview().catch(() => {});
+};
 </script>
 
 <template>
   <header class="page-head">
     <div>
       <h1>Archivio e Gestione File</h1>
-      <p>Sfoglia lo spazio salvato di ogni telefono, cerca e scarica singoli file o una selezione.</p>
+      <p>Sfoglia lo spazio salvato di ogni telefono, cerca, scarica o elimina singoli file o una selezione.</p>
     </div>
     <div class="page-actions">
       <RouterLink to="/carica" class="button"><Icon name="upload" :size="20" />Nuovo backup</RouterLink>
@@ -140,7 +144,7 @@ const onSnapshotsChanged = () => refreshOverview().catch(() => {});
             </label>
           </div>
         </div>
-        <FileTable :device="name" :files="files" :total="total" :pending="pending" :scope="scope" @load-more="loadMore">
+        <FileTable :device="name" :files="files" :total="total" :pending="pending" :scope="scope" @load-more="loadMore" @deleted="onFilesDeleted">
           <template #empty>{{ emptyText }}</template>
         </FileTable>
       </section>

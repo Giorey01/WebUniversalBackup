@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, reactive, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, shallowRef, useTemplateRef, watch } from "vue";
 import { errorText, type Device, type LiveDevice } from "../api/client";
 import { bytes, relativeDay } from "../lib/format";
 import { live, linkPhone } from "../lib/live";
 import { overview } from "../lib/overview";
-import { localProposal, proposalSummary, propose, type Proposal } from "../lib/phoneBackup";
+import { localProposal, proposalSummary, savedSections } from "../lib/phoneBackup";
+import { backup } from "../lib/phoneBackupSession";
+import { keepProposals, proposals, refreshProposal } from "../lib/phoneProposals";
 import { DEFAULT_PREFS } from "../lib/phoneSections";
 import { scanPhone, usb, usbPhoneBySerial, type UsbPhone } from "../lib/usbPhones";
 import Icon from "./Icon.vue";
@@ -16,15 +18,6 @@ const emit = defineEmits<{ connect: [] }>();
 const backupDialog = useTemplateRef<InstanceType<typeof PhoneBackupDialog>>("backupDialog");
 const error = shallowRef("");
 const choice = shallowRef<Record<string, string>>({});
-
-interface ProposalState {
-  key: string;
-  loading: boolean;
-  proposal?: Proposal;
-  error?: string;
-}
-const proposals = reactive<Record<string, ProposalState>>({});
-const proposalSeq = new Map<string, number>();
 
 const rank = (d: LiveDevice) =>
   (d.state === "ready" ? 0 : 1) * 100 + (d.connection === "usb" ? 0 : 10) + (d.source === "browser" ? 0 : 1);
@@ -56,51 +49,32 @@ function deviceFor(d: LiveDevice): Device | undefined {
   return d.device_id ? devicesById.value.get(d.device_id) : undefined;
 }
 
-function prefsFor(dev: Device | undefined) {
-  return dev?.backup_prefs ?? DEFAULT_PREFS;
+/** The backup running (or waiting for a decision) for this phone, if any. */
+function runFor(d: LiveDevice) {
+  const t = backup.target.value;
+  const phase = backup.phase.value;
+  if (!t || t.device.id !== d.device_id || phase === "choose" || phase === "finished") return null;
+  return { phase, ...backup.progress.value, pct: backup.progress.value.total ? Math.round((backup.progress.value.sent / backup.progress.value.total) * 100) : 0 };
 }
 
-function proposalKey(dev: Device, scanAt: number): string {
-  const p = prefsFor(dev);
-  return `${dev.id}|${dev.name}|${dev.last_backup_at ?? ""}|${dev.plain_files}|${p.mode}|${p.photos}|${scanAt}`;
-}
-
-async function computeProposal(serial: string, dev: Device, usbPhone: UsbPhone, key: string) {
-  const scan = usbPhone.scan;
-  if (!scan) return;
-  const seq = (proposalSeq.get(serial) ?? 0) + 1;
-  proposalSeq.set(serial, seq);
-  proposals[serial] = { key, loading: true, proposal: proposals[serial]?.proposal };
-  try {
-    const p = await propose(dev.name, scan.entries, prefsFor(dev));
-    if (proposalSeq.get(serial) !== seq) return;
-    proposals[serial] = { key, loading: false, proposal: p };
-  } catch (e) {
-    if (proposalSeq.get(serial) !== seq) return;
-    proposals[serial] = { key, loading: false, error: errorText(e) };
-  }
-}
+const runText = (r: NonNullable<ReturnType<typeof runFor>>) =>
+  r.phase === "sending"
+    ? `Backup in corso · ${r.pct}% · ${r.done} di ${r.files} file`
+    : r.phase === "backing-up"
+      ? "Salvataggio sul server…"
+      : "Backup interrotto: decidi come continuare";
 
 // Keep each browser-USB phone's proposal in sync with its latest scan and device state.
 watch(
-  () =>
-    phones.value.map((d) => {
-      const u = usbFor(d);
-      const dev = deviceFor(d);
-      return { serial: d.serial, dev, u, scanAt: u?.scan?.at, key: dev && u?.scan ? proposalKey(dev, u.scan.at) : "" };
-    }),
+  () => phones.value.map((d) => ({ serial: d.serial, dev: deviceFor(d), u: usbFor(d), at: usbFor(d)?.scan?.at })),
   (list) => {
     const active = new Set<string>();
-    for (const item of list) {
-      if (!item.dev || !item.u?.scan) continue;
-      active.add(item.serial);
-      if (proposals[item.serial]?.key !== item.key) {
-        void computeProposal(item.serial, item.dev, item.u, item.key);
-      }
+    for (const { serial, dev, u } of list) {
+      if (!dev || !u?.scan) continue;
+      active.add(serial);
+      void refreshProposal(serial, dev, u);
     }
-    for (const s of Object.keys(proposals)) {
-      if (!active.has(s)) delete proposals[s];
-    }
+    keepProposals(active);
   },
   { immediate: true },
 );
@@ -109,19 +83,31 @@ function refreshProposals() {
   for (const d of phones.value) {
     const u = usbFor(d);
     const dev = deviceFor(d);
-    if (dev && u?.scan) {
-      void computeProposal(d.serial, dev, u, proposalKey(dev, u.scan.at));
-    }
+    if (dev && u?.scan) void refreshProposal(d.serial, dev, u, true);
   }
 }
 
 function unlinkedSummary(u: UsbPhone): string {
   if (!u.scan) return "";
-  return proposalSummary(localProposal(u.scan.entries, DEFAULT_PREFS.photos), DEFAULT_PREFS.sections);
+  return proposalSummary(localProposal(u.scan.entries, DEFAULT_PREFS.photos));
 }
 
 function openSmartBackup(dev: Device, u: UsbPhone, serial: string) {
-  backupDialog.value?.open({ device: dev, usbPhone: u, initialProposal: proposals[serial]?.proposal ?? null });
+  const p = proposals[serial];
+  backupDialog.value?.open({ device: dev, usbPhone: u, initialProposal: p?.destination === "server" ? p.proposal : null });
+}
+
+/** Opens the backup of the first phone ready for it; false when there is none (for the page header). */
+function startFirst(): boolean {
+  for (const d of phones.value) {
+    const u = usbFor(d);
+    const dev = deviceFor(d);
+    if (dev && u?.scan) {
+      openSmartBackup(dev, u, d.serial);
+      return true;
+    }
+  }
+  return false;
 }
 
 async function link(d: LiveDevice) {
@@ -132,6 +118,8 @@ async function link(d: LiveDevice) {
     error.value = errorText(e);
   }
 }
+
+defineExpose({ startFirst });
 </script>
 
 <template>
@@ -162,6 +150,7 @@ async function link(d: LiveDevice) {
 
         <p v-if="d.state === 'unauthorized'" class="warn body-sm">
           Sblocca il telefono e tocca <b>Consenti</b> sulla richiesta di debug USB. Spunta "Consenti sempre da questo computer".
+          <span class="muted">Se sul telefono non compare nessuna richiesta, scollega e ricollega il cavo.</span>
         </p>
         <p v-else-if="d.state === 'locked'" class="warn body-sm">Sblocca il telefono per leggerne i dati.</p>
         <template v-else>
@@ -175,8 +164,12 @@ async function link(d: LiveDevice) {
         </template>
         <div class="kv body-sm"><span>Rilevato da</span><span>{{ sourceText(d) }}</span></div>
 
+        <button v-if="runFor(d)" type="button" class="run body-sm" @click="backupDialog?.show()">
+          <span class="run-text"><Icon name="sync" :size="16" />{{ runText(runFor(d)!) }}</span>
+          <span v-if="runFor(d)!.phase === 'sending'" class="bar thin"><span :style="{ width: runFor(d)!.pct + '%' }" /></span>
+        </button>
         <!-- Smart scan / backup proposal for phones connected via this browser's USB -->
-        <div v-if="usbFor(d)" class="proposal body-sm">
+        <div v-else-if="usbFor(d)" class="proposal body-sm">
           <template v-if="usbFor(d)!.scanning !== undefined">
             <span class="muted">Scansione delle cartelle… ({{ usbFor(d)!.scanning }} file trovati)</span>
           </template>
@@ -193,10 +186,16 @@ async function link(d: LiveDevice) {
               </template>
               <template v-else-if="proposals[d.serial]?.proposal">
                 <div class="proposal-main">
-                  <b>{{ proposalSummary(proposals[d.serial]!.proposal!, prefsFor(deviceFor(d)).sections) }}</b>
+                  <b>{{ proposalSummary(proposals[d.serial]!.proposal!) }}</b>
+                  <span v-if="proposals[d.serial]!.destination === 'folder'" class="muted">
+                    · {{ proposals[d.serial]!.proposal!.compared ? "confronto con la cartella del PC" : "backup su questo PC" }}
+                  </span>
+                </div>
+                <div v-if="savedSections(proposals[d.serial]!.proposal!).length && proposalSummary(proposals[d.serial]!.proposal!) !== 'Tutto già salvato'" class="muted">
+                  Già salvati: {{ savedSections(proposals[d.serial]!.proposal!).join(", ") }}
                 </div>
                 <div class="proposal-sub muted">
-                  <span>{{ deviceFor(d)!.last_backup_at ? `Ultimo backup: ${relativeDay(deviceFor(d)!.last_backup_at)}` : "Nessun backup ancora" }}</span>
+                  <span>{{ deviceFor(d)!.last_backup_at ? `Ultimo backup sul server: ${relativeDay(deviceFor(d)!.last_backup_at)}` : "Nessun backup sul server" }}</span>
                   <button type="button" class="link body-sm" @click="scanPhone(usbFor(d)!.usbSerial)">Riscansiona</button>
                 </div>
               </template>
@@ -208,11 +207,13 @@ async function link(d: LiveDevice) {
         <div class="live-foot">
           <template v-if="deviceFor(d)">
             <RouterLink class="link-strong" :to="`/archivio/${encodeURIComponent(deviceFor(d)!.name)}`">Archivio</RouterLink>
+            <button v-if="runFor(d)" type="button" class="button small" @click="backupDialog?.show()">Mostra backup</button>
             <button
-              v-if="usbFor(d)"
+              v-else-if="usbFor(d)"
               type="button"
               class="button small"
-              :disabled="!usbFor(d)!.scan"
+              :disabled="d.state !== 'ready' || !usbFor(d)!.scan || backup.running.value"
+              :title="backup.running.value ? 'C\'è già un backup in corso' : undefined"
               @click="openSmartBackup(deviceFor(d)!, usbFor(d)!, d.serial)"
             >
               Avvia backup
@@ -258,6 +259,13 @@ async function link(d: LiveDevice) {
   gap: 2px;
 }
 .proposal-main { overflow-wrap: anywhere; }
+.run {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px; text-align: left; width: 100%;
+  padding: 0.6rem 0.75rem; border-radius: var(--r-md); border: 1px solid var(--primary);
+  background: var(--secondary-container); color: var(--on-secondary-container); font-weight: 500; min-height: 0;
+}
+.run-text { display: flex; align-items: center; gap: 6px; }
+.run .link-strong { align-self: flex-end; }
 .proposal-sub { display: flex; align-items: baseline; justify-content: space-between; gap: var(--gap-sm); flex-wrap: wrap; }
 .live-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-sm); margin-top: auto; padding-top: var(--gap-sm); border-top: 1px solid var(--outline-variant); }
 .live-foot select { flex: 1; min-width: 0; margin: 0; }

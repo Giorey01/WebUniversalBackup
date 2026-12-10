@@ -5,6 +5,8 @@ ARG REGISTRY=
 ARG GO_VERSION=1.26
 ARG NODE_VERSION=22
 ARG RESTIC_VERSION=0.20.0
+ARG RCLONE_VERSION=1.76.1
+ARG ALPINE_VERSION=3.22
 
 # The web app: typed against api/openapi.yaml, then built to static files.
 FROM ${REGISTRY}library/node:${NODE_VERSION}-alpine AS web
@@ -40,6 +42,20 @@ RUN --mount=type=cache,target=/go/pkg/mod \
         -o /out/agent/wub-agent-$os-$arch$ext ./cmd/wub-agent || exit 1; \
     done
 
+# rclone copies cloud accounts (iCloud Photos and Drive, Google Drive…). The
+# official build, pinned and checked against its published SHA256 sums.
+FROM ${REGISTRY}library/alpine:${ALPINE_VERSION} AS rclone
+ARG RCLONE_VERSION
+ARG TARGETARCH
+RUN --mount=type=secret,id=extra_ca,required=false \
+    set -e; ca=; if [ -f /run/secrets/extra_ca ]; then ca="--cacert /run/secrets/extra_ca"; fi; \
+    apk add --no-cache curl unzip >/dev/null; \
+    zip=rclone-v${RCLONE_VERSION}-linux-${TARGETARCH:-amd64}.zip; \
+    cd /tmp && curl -fsSL $ca -O https://downloads.rclone.org/v${RCLONE_VERSION}/$zip \
+      && curl -fsSL $ca -o SHA256SUMS https://downloads.rclone.org/v${RCLONE_VERSION}/SHA256SUMS \
+      && grep " $zip\$" SHA256SUMS | sha256sum -c - \
+      && unzip -q $zip && install -m 0755 rclone-v${RCLONE_VERSION}-linux-*/rclone /usr/local/bin/rclone
+
 # The official restic image is Alpine with ca-certificates; we pin the restic
 # version we test restores with and add our server next to it.
 FROM ${REGISTRY}restic/restic:${RESTIC_VERSION}
@@ -47,6 +63,7 @@ FROM ${REGISTRY}restic/restic:${RESTIC_VERSION}
 RUN apk add --no-cache android-tools
 RUN addgroup -S -g 10001 wub && adduser -S -u 10001 -G wub -h /data wub \
     && mkdir -p /data && chown wub:wub /data && chmod 700 /data
+COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone
 COPY --from=build /out/wub-server /usr/local/bin/wub-server
 COPY --from=build /out/agent/ /usr/local/share/wub-agent/
 RUN mkdir -p /library && chown wub:wub /library

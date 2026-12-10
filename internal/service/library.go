@@ -34,6 +34,9 @@ type LibraryStore interface {
 	DropLibraryImport(ctx context.Context, userID, device, path string) error
 	LibraryDevices(ctx context.Context, userID string) ([]domain.LibraryDevice, error)
 	LibraryVersions(ctx context.Context, userID, device, path string) ([]domain.LibraryVersion, error)
+	AllLibraryVersions(ctx context.Context, userID, device string) ([]domain.LibraryVersion, error)
+	DeleteLibraryFiles(ctx context.Context, userID, device string, paths []string) error
+	DeleteLibraryDevice(ctx context.Context, userID, device string) error
 }
 
 // metaDir holds the server's own files inside each device folder: the checksum
@@ -41,7 +44,7 @@ type LibraryStore interface {
 const metaDir = ".wub"
 
 // Library is plain storage: files kept as they are, one folder per device, never
-// deleted. When a file changes, its old copy moves to .wub/versions. Every device
+// deleted unless the user asks (Remove, RemoveDevice). When a file changes, its old copy moves to .wub/versions. Every device
 // folder has .wub/MANIFEST.sha256, checkable with `sha256sum -c`.
 //
 // Storing a file never relies on rename across filesystems (the library may be
@@ -987,4 +990,262 @@ func addToZip(zw *zip.Writer, name, entry string) error {
 	}
 	_, err = io.Copy(fw, f)
 	return err
+}
+
+// --- delete ---
+
+// RemoveResult is what a deletion freed.
+type RemoveResult struct {
+	Files int
+	Bytes int64
+}
+
+const maxRemovePaths = 10_000
+
+// Remove deletes files and folders of a device's plain copy, with the older
+// versions kept of each file. Paths are relative to the device folder; a folder
+// removes everything under it. Only the user asks for this: the server never
+// deletes plain files by itself.
+func (l *Library) Remove(ctx context.Context, p domain.Principal, device string, paths []string) (RemoveResult, error) {
+	devDir, err := l.deviceDir(p.User.ID, device)
+	if err != nil {
+		return RemoveResult{}, err
+	}
+	if len(paths) == 0 {
+		return RemoveResult{}, domain.Invalid("no_paths", "Choose at least one file or folder to delete.")
+	}
+	if len(paths) > maxRemovePaths {
+		return RemoveResult{}, domain.TooLarge("too_many_files", fmt.Sprintf("Delete at most %d paths at once.", maxRemovePaths))
+	}
+	want := make([]string, 0, len(paths))
+	for _, raw := range paths {
+		clean, err := cleanPath(raw)
+		if err != nil {
+			return RemoveResult{}, err
+		}
+		rel := strings.TrimPrefix(clean, "/")
+		if rel == "" || rel == metaDir || strings.HasPrefix(rel, metaDir+"/") {
+			return RemoveResult{}, domain.Invalid("invalid_path", "This path cannot be deleted; to delete the whole copy, delete the device's backups.")
+		}
+		want = append(want, rel)
+	}
+	unlock := l.devices.Lock(p.User.ID + "/" + device)
+	defer unlock()
+
+	files, err := l.store.AllLibraryFiles(ctx, p.User.ID, device)
+	if err != nil {
+		return RemoveResult{}, err
+	}
+	if len(files) == 0 {
+		return RemoveResult{}, errNoDevice
+	}
+	versions, err := l.store.AllLibraryVersions(ctx, p.User.ID, device)
+	if err != nil {
+		return RemoveResult{}, err
+	}
+	under := func(fp string) bool {
+		for _, w := range want {
+			if fp == w || strings.HasPrefix(fp, w+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	var res RemoveResult
+	var gone []string
+	for _, f := range files {
+		if !under(f.Path) {
+			continue
+		}
+		gone = append(gone, f.Path)
+		res.Files++
+		res.Bytes += f.Size
+	}
+	if len(gone) == 0 {
+		return RemoveResult{}, errNoPath
+	}
+	// Records first: a file left on disk by a failure below is only an orphan,
+	// never a record pointing at nothing.
+	if err := l.store.DeleteLibraryFiles(ctx, p.User.ID, device, gone); err != nil {
+		return RemoveResult{}, err
+	}
+	ctx = context.WithoutCancel(ctx)
+	for _, v := range versions {
+		if under(v.Path) {
+			l.removeQuiet(devDir, v.StoredPath)
+		}
+	}
+	for _, w := range want {
+		l.removeQuiet(devDir, w)
+	}
+	removeEmptyDirs(devDir)
+	if err := l.WriteManifest(ctx, p.User.ID, device); err != nil {
+		return res, fmt.Errorf("write manifest: %w", err)
+	}
+	return res, nil
+}
+
+// removeQuiet deletes a file or folder inside devDir; failures are logged without the name.
+func (l *Library) removeQuiet(devDir, rel string) {
+	if err := os.RemoveAll(filepath.Join(devDir, filepath.FromSlash(rel))); err != nil {
+		l.log.Warn("delete plain file", "err", diskReason(err))
+	}
+}
+
+// removeEmptyDirs drops folders left empty under dir (not dir itself, nor .wub).
+func removeEmptyDirs(dir string) {
+	var dirs []string
+	_ = filepath.WalkDir(dir, func(name string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && name != dir {
+			if d.Name() == metaDir && filepath.Dir(name) == dir {
+				return filepath.SkipDir
+			}
+			dirs = append(dirs, name)
+		}
+		return nil
+	})
+	for i := len(dirs) - 1; i >= 0; i-- { // deepest first
+		_ = os.Remove(dirs[i]) // fails, as wanted, when not empty
+	}
+}
+
+// RemoveDevice deletes a device's whole plain copy: files, versions and checksums.
+func (l *Library) RemoveDevice(ctx context.Context, userID, device string) (RemoveResult, error) {
+	devDir, err := l.deviceDir(userID, device)
+	if err != nil {
+		return RemoveResult{}, err
+	}
+	unlock := l.devices.Lock(userID + "/" + device)
+	defer unlock()
+	files, err := l.store.AllLibraryFiles(ctx, userID, device)
+	if err != nil {
+		return RemoveResult{}, err
+	}
+	var res RemoveResult
+	for _, f := range files {
+		res.Files++
+		res.Bytes += f.Size
+	}
+	if err := l.store.DeleteLibraryDevice(ctx, userID, device); err != nil {
+		return RemoveResult{}, err
+	}
+	if err := os.RemoveAll(devDir); err != nil {
+		return res, fmt.Errorf("delete the device folder: %s", diskReason(err))
+	}
+	return res, nil
+}
+
+// --- files written by another tool (cloud copies) ---
+
+// SyncResult is what Sync found after the tool ran.
+type SyncResult struct {
+	New, Changed, Unchanged int
+	Bytes                   int64 // of new and changed files
+	Exclusions              []domain.Exclusion
+}
+
+// Sync lets fill write files straight into a device folder (rclone copying a
+// cloud account: no second copy on disk), under the device lock, then records
+// what fill added or changed. fill must move the previous copy of a file it
+// replaces to versionsRel/<path> (rclone --backup-dir), so nothing is lost; those
+// copies are recorded as versions. versionsRel is relative to the device folder.
+func (l *Library) Sync(ctx context.Context, userID, device string,
+	fill func(devDir, versionsRel string) error, report func(done int)) (SyncResult, error) {
+	devDir, err := l.deviceDir(userID, device)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	unlock := l.devices.Lock(userID + "/" + device)
+	defer unlock()
+	if err := l.recoverDevice(ctx, userID, device); err != nil {
+		return SyncResult{}, fmt.Errorf("recover interrupted imports: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Join(devDir, metaDir), 0o700); err != nil {
+		return SyncResult{}, fmt.Errorf("create the device folder: %s", diskReason(err))
+	}
+	versionsRel := path.Join(metaDir, "versions", time.Now().UTC().Format("20060102T150405Z"))
+	fillErr := fill(devDir, versionsRel)
+	// Record what arrived even when fill failed or stopped: the files are there.
+	res, recErr := l.recordFolder(context.WithoutCancel(ctx), userID, device, devDir, versionsRel, report)
+	if fillErr != nil {
+		return res, fillErr
+	}
+	return res, recErr
+}
+
+func (l *Library) recordFolder(ctx context.Context, userID, device, devDir, versionsRel string, report func(int)) (SyncResult, error) {
+	files, err := l.store.AllLibraryFiles(ctx, userID, device)
+	if err != nil {
+		return SyncResult{}, err
+	}
+	known := make(map[string]domain.LibraryFile, len(files))
+	for _, f := range files {
+		known[f.Path] = f
+	}
+	var res SyncResult
+	done := 0
+	err = filepath.WalkDir(devDir, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil // unreadable entry: skipped, the next sync tries again
+		}
+		rel, _ := filepath.Rel(devDir, name)
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel == metaDir {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if done++; report != nil && done%200 == 0 {
+			report(done)
+		}
+		if err := validateLibraryPath(rel); err != nil {
+			res.Exclusions = append(res.Exclusions, domain.Exclusion{Item: "/" + rel, Reason: "the name cannot be stored"})
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		old, inDB := known[rel]
+		if inDB && old.Size == info.Size() && old.ModTime.Unix() == info.ModTime().Unix() {
+			res.Unchanged++
+			return nil
+		}
+		sum, size, err := hashFile(ctx, name)
+		if err != nil {
+			res.Exclusions = append(res.Exclusions, domain.Exclusion{Item: "/" + rel, Reason: "the copy cannot be read"})
+			return nil
+		}
+		rec := domain.LibraryFile{UserID: userID, Device: device, Path: rel, Size: size, ModTime: info.ModTime().UTC(), SHA256: sum}
+		var ver *domain.LibraryVersion
+		switch {
+		case !inDB:
+			res.New++
+			res.Bytes += size
+		case old.SHA256 == sum:
+			res.Unchanged++ // same content, new time: only the record changes
+		default:
+			res.Changed++
+			res.Bytes += size
+			stored := path.Join(versionsRel, rel)
+			if _, err := os.Stat(filepath.Join(devDir, filepath.FromSlash(stored))); err == nil {
+				ver = &domain.LibraryVersion{UserID: userID, Device: device, Path: rel, StoredPath: stored,
+					Size: old.Size, ModTime: old.ModTime, SHA256: old.SHA256}
+			}
+		}
+		return l.store.SaveLibraryFile(ctx, rec, ver)
+	})
+	if err != nil {
+		return res, err
+	}
+	if res.New > 0 || res.Changed > 0 {
+		if err := l.WriteManifest(ctx, userID, device); err != nil {
+			return res, fmt.Errorf("write manifest: %w", err)
+		}
+	}
+	return res, nil
 }

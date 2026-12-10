@@ -31,6 +31,8 @@ export const kindLabel: Record<string, string> = {
   repo_maintenance: "Manutenzione",
   diagnostics: "Diagnostica",
   library_verify: "Verifica delle copie",
+  device_erase: "Eliminazione backup",
+  cloud_backup: "Backup cloud",
 };
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
@@ -98,6 +100,11 @@ export const phaseLabel: Record<string, string> = {
   pruning: "Pulizia dei dati non più usati",
   checking: "Verifica dell'archivio",
   done: "Conclusione",
+  copying: "Copia dal cloud",
+  recording: "Registrazione dei file copiati",
+  deleting_plain: "Eliminazione della copia semplice",
+  deleting_encrypted: "Eliminazione dei backup cifrati",
+  forgetting_device: "Rimozione del dispositivo",
 };
 
 export const activeStatuses = ["queued", "running", "canceling"];
