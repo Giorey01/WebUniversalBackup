@@ -1,3 +1,9 @@
+/** A transfer speed, always in MB/s so it reads the same at every size. */
+export function speedText(bytesPerSecond: number): string {
+  const mb = bytesPerSecond / (1024 * 1024);
+  return `${mb >= 10 ? mb.toFixed(0) : mb.toFixed(1)} MB/s`;
+}
+
 export function bytes(n: number): string {
   if (n < 1024) return `${n} B`;
   const units = ["KB", "MB", "GB", "TB"];

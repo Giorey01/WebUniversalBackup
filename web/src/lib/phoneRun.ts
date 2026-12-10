@@ -1,7 +1,7 @@
 // A phone copying from this browser has no server job until its files arrive:
 // the pages that show the running backup show it as one, with the files being
 // copied right now.
-import { computed } from "vue";
+import { computed, readonly, shallowRef, watch } from "vue";
 import type { JobLike } from "./jobResult";
 import { backup, stop } from "./phoneBackupSession";
 
@@ -39,3 +39,36 @@ export function cancelRun(j: JobLike, cancelJob: (j: JobLike) => unknown) {
   if (j.id === PHONE_RUN) stop();
   else cancelJob(j);
 }
+
+// Speed of the copy from the phone, in bytes per second: sampled every second,
+// smoothed so that one slow or fast second does not make it jump.
+const speed = shallowRef(0);
+let last: { bytes: number; t: number } | null = null;
+let timer: ReturnType<typeof setInterval> | undefined;
+
+function sampleSpeed() {
+  const b = backup.progress.value.sent;
+  const t = performance.now();
+  if (last && t > last.t && b >= last.bytes) {
+    const now = ((b - last.bytes) * 1000) / (t - last.t);
+    speed.value = speed.value ? speed.value * 0.7 + now * 0.3 : now;
+  }
+  last = { bytes: b, t };
+}
+
+watch(
+  () => backup.phase.value === "sending",
+  (sending) => {
+    clearInterval(timer);
+    speed.value = 0;
+    last = null;
+    if (sending) {
+      sampleSpeed();
+      timer = setInterval(sampleSpeed, 1000);
+    }
+  },
+  { immediate: true },
+);
+
+/** Bytes per second of the copy running in this browser (0 when none). */
+export const phoneSpeed = readonly(speed);

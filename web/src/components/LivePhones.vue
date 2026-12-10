@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, shallowRef, useTemplateRef, watch } from "vue";
 import { errorText, type Device, type LiveDevice } from "../api/client";
 import { bytes, relativeDay } from "../lib/format";
 import { live, linkPhone } from "../lib/live";
@@ -120,6 +120,24 @@ async function link(d: LiveDevice) {
 }
 
 defineExpose({ startFirst });
+
+// A phone that stays «waiting for permission» with no prompt on screen is
+// usually a USB debugging session left hanging (the page was reloaded during a
+// copy): after a while, say so.
+const waitingSince = new Map<string, number>();
+const now = shallowRef(Date.now());
+const ticker = setInterval(() => (now.value = Date.now()), 2000);
+onBeforeUnmount(() => clearInterval(ticker));
+function stuck(serial: string): boolean {
+  if (!waitingSince.has(serial)) waitingSince.set(serial, Date.now());
+  return now.value - waitingSince.get(serial)! > 10_000;
+}
+watch(
+  () => phones.value.filter((d) => d.state === "unauthorized").map((d) => d.serial),
+  (waiting) => {
+    for (const k of [...waitingSince.keys()]) if (!waiting.includes(k)) waitingSince.delete(k);
+  },
+);
 </script>
 
 <template>
@@ -148,7 +166,11 @@ defineExpose({ startFirst });
           <span class="badge live"><span class="dot" /><Icon :name="d.connection === 'usb' ? 'usb' : 'wifi'" :size="14" />{{ d.connection === "usb" ? "Cavo" : "Wi-Fi" }}</span>
         </div>
 
-        <p v-if="d.state === 'unauthorized'" class="warn body-sm">
+        <p v-if="d.state === 'unauthorized' && stuck(d.serial)" class="warn body-sm">
+          Il telefono non risponde: di solito il debug USB è rimasto agganciato a una copia interrotta (per esempio ricaricando la
+          pagina). <b>Scollega e ricollega il cavo</b>: non serve consentire di nuovo, questo computer è già autorizzato.
+        </p>
+        <p v-else-if="d.state === 'unauthorized'" class="warn body-sm">
           Sblocca il telefono e tocca <b>Consenti</b> sulla richiesta di debug USB. Spunta "Consenti sempre da questo computer".
           <span class="muted">Se sul telefono non compare nessuna richiesta, scollega e ricollega il cavo.</span>
         </p>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { JobLike } from "../lib/jobResult";
-import { bytes, duration, kindLabel, phaseLabel, relativeDay, statusLabel } from "../lib/format";
+import { bytes, duration, kindLabel, phaseLabel, relativeDay, speedText, statusLabel } from "../lib/format";
 import type { FileInFlight } from "../lib/phoneRun";
 import Icon from "./Icon.vue";
 
@@ -90,7 +90,7 @@ const lastLine = computed(() => {
           <span v-if="p.bytes_total" class="mono-md muted">{{ bytes(p.bytes_done ?? 0) }} / {{ bytes(p.bytes_total) }}</span>
         </div>
         <div class="stats-right">
-          <span v-if="speed" class="mono-md accent">{{ bytes(speed) }}/s</span>
+          <span v-if="speed" class="mono-md accent" title="Velocità di copia">{{ speedText(speed) }}</span>
           <span v-if="eta">{{ eta }}</span>
         </div>
       </div>

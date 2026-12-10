@@ -13,7 +13,7 @@ import EraseDeviceDialog from "../components/EraseDeviceDialog.vue";
 import ConnectPhoneDialog from "../components/ConnectPhoneDialog.vue";
 import LivePhones from "../components/LivePhones.vue";
 import { live, liveByDevice } from "../lib/live";
-import { cancelRun, phoneFiles, phoneRun } from "../lib/phoneRun";
+import { cancelRun, phoneFiles, phoneRun, phoneSpeed } from "../lib/phoneRun";
 import type { JobLike } from "../lib/jobResult";
 import StorageBreakdown from "../components/StorageBreakdown.vue";
 import PathLine from "../components/PathLine.vue";
@@ -77,7 +77,7 @@ const deviceCount = computed(() => {
 
   <div class="stack">
     <p v-if="error" class="error">{{ error }}</p>
-    <ActiveJobCard :job="shown" :files="shownFiles" :last="last" :speed="speed" @cancel="onCancel" />
+    <ActiveJobCard :job="shown" :files="shownFiles" :last="last" :speed="active ? speed : phoneSpeed" @cancel="onCancel" />
 
     <LivePhones ref="livePhones" @connect="connect?.open()" />
 

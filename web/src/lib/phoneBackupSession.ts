@@ -2,7 +2,7 @@
 // save to the end of the copy. It lives outside the components: changing page or
 // closing the window does not stop a copy in progress, and the card «Connessi ora»
 // shows it when you come back. Only «Interrompi» stops it. One backup at a time.
-import { computed, shallowRef, triggerRef } from "vue";
+import { computed, shallowRef, triggerRef, watch } from "vue";
 import { errorText, type Device, type Job, type StorageMode } from "../api/client";
 import { activeStatuses } from "./format";
 import { canWrite, deviceFolder, pickFolder, readIndex, rememberFolder, savedFolder, unchangedIn, writeFile, writeIndex, type LocalIndex } from "./localFolder";
@@ -482,3 +482,16 @@ onIdentityChange(() => {
   items.value = [];
   job.value = null;
 });
+
+// The copy runs in this page: reloading or closing it stops the copy and leaves
+// the phone's USB debugging hanging until the cable is plugged in again. Ask first.
+function holdPage(e: BeforeUnloadEvent) {
+  e.preventDefault();
+  e.returnValue = ""; // older browsers need it to ask
+}
+if (typeof window !== "undefined") {
+  watch(
+    () => phase.value === "sending",
+    (sending) => (sending ? window.addEventListener("beforeunload", holdPage) : window.removeEventListener("beforeunload", holdPage)),
+  );
+}

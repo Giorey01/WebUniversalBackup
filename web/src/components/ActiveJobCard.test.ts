@@ -31,6 +31,16 @@ describe("running backup card", () => {
     expect(w.find(".in-flight .f-size").exists()).toBe(false);
   });
 
+  it("shows the speed in MB/s and the time left", () => {
+    const w = mount(ActiveJobCard, { props: { job: job({ phase: "receiving", bytes_done: 0, bytes_total: 8 * 1024 * 1024 * 60 }), speed: 8 * 1024 * 1024 } });
+    expect(w.find(".stats-right .accent").text()).toBe("8.0 MB/s");
+    expect(w.find(".stats-right").text()).toContain("~1 min 0 s rimanenti");
+    const slow = mount(ActiveJobCard, { props: { job: job({ phase: "receiving", bytes_total: 10 }), speed: 300 * 1024 } });
+    expect(slow.find(".stats-right .accent").text()).toBe("0.3 MB/s"); // MB/s even when slow
+    const fast = mount(ActiveJobCard, { props: { job: job({ phase: "storing" }), speed: 112 * 1024 * 1024 } });
+    expect(fast.find(".stats-right .accent").text()).toBe("112 MB/s");
+  });
+
   it("shows no list when nothing is in flight", () => {
     const w = mount(ActiveJobCard, { props: { job: job({ phase: "storing" }), speed: 0 } });
     expect(w.find(".in-flight").exists()).toBe(false);
