@@ -2,10 +2,18 @@
 import { computed, shallowRef } from "vue";
 import { saveTheme, savedTheme, themes } from "../lib/theme";
 import { session } from "../lib/session";
+import { overview } from "../lib/overview";
+import { bytes } from "../lib/format";
 import Icon from "../components/Icon.vue";
 
 const theme = shallowRef(savedTheme());
 const active = computed(() => themes.find((t) => t.id === theme.value)!);
+const disk = computed(() => {
+  const s = overview.storage;
+  if (!s?.disk_total) return null;
+  const used = s.disk_total - s.disk_free;
+  return { used, total: s.disk_total, pct: Math.round((used / s.disk_total) * 100) };
+});
 </script>
 
 <template>
@@ -81,6 +89,18 @@ const active = computed(() => themes.find((t) => t.id === theme.value)!);
         </div>
       </section>
     </div>
+
+    <section v-if="session.user?.is_admin && disk" class="panel">
+      <div class="panel-head">
+        <div>
+          <h2>Disco del server</h2>
+          <p>Tutto ciò che c'è sul disco che ospita i backup, anche file che non sono backup (altri programmi, sistema).</p>
+        </div>
+        <span class="mono-md">{{ bytes(disk.used) }} / {{ bytes(disk.total) }}</span>
+      </div>
+      <div class="bar"><span :style="{ width: disk.pct + '%' }" /></div>
+      <p class="body-sm">{{ disk.pct }}% occupato · {{ bytes(disk.total - disk.used) }} liberi</p>
+    </section>
 
     <section class="panel">
       <div class="panel-head"><div><h2>Account</h2><p>{{ session.user?.email }}</p></div></div>

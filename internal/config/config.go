@@ -30,6 +30,9 @@ type Config struct {
 	// LibraryDir holds plain storage: files kept as they are, one folder per
 	// user and device. It can be on another disk than DataDir.
 	LibraryDir string
+	// LibraryDisplayDir is LibraryDir as the owner sees it, shown in the app
+	// (in Docker, the host folder mounted there). Defaults to LibraryDir.
+	LibraryDisplayDir string
 	// MaxFileSize is the largest single file accepted by browser uploads (0: no limit).
 	MaxFileSize int64
 	// StagingQuota bounds the bytes one user may have waiting in uploads (0: no limit).
@@ -82,6 +85,7 @@ func Load() (Config, error) {
 	}
 	c.MasterKeyFile = env("WUB_MASTER_KEY_FILE", filepath.Join(c.DataDir, "master.key"))
 	c.LibraryDir = env("WUB_LIBRARY_DIR", filepath.Join(c.DataDir, "library"))
+	c.LibraryDisplayDir = env("WUB_LIBRARY_DISPLAY_DIR", c.LibraryDir)
 	c.ADBBin = env("WUB_ADB_BIN", "adb")
 	c.RcloneBin = env("WUB_RCLONE_BIN", "rclone")
 	switch v := env("WUB_ANDROID_WIFI", "on"); v {

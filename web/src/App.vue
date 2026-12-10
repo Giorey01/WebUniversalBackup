@@ -31,8 +31,9 @@ async function logout() {
 const disk = computed(() => {
   const s = overview.storage;
   if (!s || !s.disk_total) return null;
-  const used = s.disk_total - s.disk_free;
-  return { used, total: s.disk_total, pct: Math.round((used / s.disk_total) * 100) };
+  // Share of the space backups can use (theirs plus what is free), not of the whole disk.
+  const room = s.used_by_you + s.disk_free;
+  return { used: s.used_by_you, free: s.disk_free, pct: room ? Math.max(s.used_by_you ? 1 : 0, Math.round((s.used_by_you / room) * 100)) : 0 };
 });
 
 watch(
@@ -80,9 +81,9 @@ watch(
       </div>
       <p v-if="logoutError" class="error body-sm logout-error" role="alert">{{ logoutError }}</p>
       <div v-if="disk" class="storage-mini">
-        <div class="kv"><span class="label-md strong">Spazio Totale</span><span class="mono-md accent">{{ disk.pct }}%</span></div>
-        <div class="bar thin"><span :style="{ width: disk.pct + '%' }" /></div>
-        <span class="body-sm">{{ bytes(disk.used) }} di {{ bytes(disk.total) }}</span>
+        <div class="kv"><span class="label-md strong">I tuoi backup</span><span class="mono-md accent">{{ bytes(disk.used) }}</span></div>
+        <div class="bar thin" :title="`I backup occupano il ${disk.pct}% dello spazio a disposizione`"><span :style="{ width: disk.pct + '%' }" /></div>
+        <span class="body-sm">{{ bytes(disk.free) }} liberi sul disco</span>
       </div>
     </aside>
     <main class="content">

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -63,26 +64,121 @@ type Library struct {
 	root    string
 	log     *slog.Logger
 	devices keyedMutex // one import or recovery at a time per user and device
+
+	users   LibraryUsers // nil: folders are named after user ids
+	folders sync.Map     // user id → folder name
+	rename  sync.Mutex   // folder renames and creations
 }
+
+// LibraryUsers finds a user's email, which names their folder.
+type LibraryUsers interface {
+	UserByID(ctx context.Context, id string) (domain.User, error)
+}
+
+// SetUsers names user folders after emails (giulia@example.com/Pixel 8/…)
+// instead of ids. Folders still named after the id are renamed when first used.
+func (l *Library) SetUsers(u LibraryUsers) { l.users = u }
+
+// ownerFile, in each user folder, holds the id of the user it belongs to.
+const ownerFile = ".wub-owner"
 
 func NewLibrary(store LibraryStore, root string, log *slog.Logger) *Library {
 	return &Library{store: store, root: root, log: log}
 }
 
-func (l *Library) userDir(userID string) (string, error) {
+func (l *Library) userDir(ctx context.Context, userID string) (string, error) {
 	if !idRe.MatchString(userID) {
 		return "", fmt.Errorf("invalid user id")
 	}
-	return filepath.Join(l.root, userID), nil
+	if name, ok := l.folders.Load(userID); ok {
+		return filepath.Join(l.root, name.(string)), nil
+	}
+	idDir := filepath.Join(l.root, userID)
+	if l.users == nil {
+		return idDir, nil
+	}
+	u, err := l.users.UserByID(ctx, userID)
+	if err != nil {
+		return "", fmt.Errorf("find the user's folder: %w", err)
+	}
+	l.rename.Lock()
+	defer l.rename.Unlock()
+	name := userFolderName(u.Email)
+	if owner := readOwner(filepath.Join(l.root, name)); owner != "" && owner != userID {
+		name += "-" + userID[:8] // two emails that make the same folder name
+	}
+	dir := filepath.Join(l.root, name)
+	if _, err := os.Stat(idDir); err == nil {
+		if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+			if err := os.Rename(idDir, dir); err != nil {
+				return "", fmt.Errorf("rename the user's folder: %w", err)
+			}
+			l.log.Info("user folder renamed after the email", "user_id", userID)
+		} else {
+			// Both exist: keep using the old one rather than mix two folders.
+			l.log.Warn("user folder not renamed: a folder with the new name exists", "user_id", userID)
+			l.folders.Store(userID, userID)
+			return idDir, nil
+		}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if readOwner(dir) == "" {
+		if err := os.WriteFile(filepath.Join(dir, ownerFile), []byte(userID+"\n"), 0o600); err != nil {
+			return "", err
+		}
+	}
+	l.folders.Store(userID, name)
+	return dir, nil
+}
+
+// userFolderName makes an email safe as a folder name.
+func userFolderName(email string) string {
+	name := strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r == 0 || r < 0x20 {
+			return '_'
+		}
+		return r
+	}, email)
+	if name == "" || strings.HasPrefix(name, ".") {
+		name = "_" + name
+	}
+	return name
+}
+
+func readOwner(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, ownerFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// UserFolder is the user's folder of plain copies on the server's disk.
+func (l *Library) UserFolder(ctx context.Context, userID string) (string, error) {
+	return l.userDir(ctx, userID)
+}
+
+// MigrateUserFolders renames the folders still named after user ids.
+func (l *Library) MigrateUserFolders(ctx context.Context, userIDs []string) {
+	for _, id := range userIDs {
+		if _, err := os.Stat(filepath.Join(l.root, id)); err != nil {
+			continue
+		}
+		if _, err := l.userDir(ctx, id); err != nil {
+			l.log.Error("rename user folder", "user_id", id, "err", err)
+		}
+	}
 }
 
 var errNoDevice = domain.NotFound("You have no files from a device with this name.")
 
-func (l *Library) deviceDir(userID, device string) (string, error) {
+func (l *Library) deviceDir(ctx context.Context, userID, device string) (string, error) {
 	if err := validateDeviceDir(device); err != nil {
 		return "", errNoDevice
 	}
-	dir, err := l.userDir(userID)
+	dir, err := l.userDir(ctx, userID)
 	if err != nil {
 		return "", err
 	}
@@ -200,7 +296,7 @@ type ImportResult struct {
 // hashes them and reports what it would do. Per-file problems become exclusions.
 func (l *Library) Import(ctx context.Context, userID, device, stagingDir string, files []domain.UploadFile,
 	dryRun bool, report func(done, total int, bytesDone, bytesTotal int64)) (ImportResult, error) {
-	devDir, err := l.deviceDir(userID, device)
+	devDir, err := l.deviceDir(ctx, userID, device)
 	if err != nil {
 		return ImportResult{}, err
 	}
@@ -552,7 +648,7 @@ func (l *Library) recoverDevice(ctx context.Context, userID, device string) erro
 	if err != nil || len(ops) == 0 {
 		return err
 	}
-	devDir, err := l.deviceDir(userID, device)
+	devDir, err := l.deviceDir(ctx, userID, device)
 	if err != nil {
 		return err
 	}
@@ -613,7 +709,7 @@ func versionPath(p string, at time.Time, sum string) string {
 // WriteManifest rewrites .wub/MANIFEST.sha256 of a device in `sha256sum` format,
 // so `cd <device> && sha256sum -c .wub/MANIFEST.sha256` verifies every file.
 func (l *Library) WriteManifest(ctx context.Context, userID, device string) error {
-	devDir, err := l.deviceDir(userID, device)
+	devDir, err := l.deviceDir(ctx, userID, device)
 	if err != nil {
 		return err
 	}
@@ -652,8 +748,8 @@ func (l *Library) Devices(ctx context.Context, p domain.Principal) ([]domain.Lib
 }
 
 // resolve turns a device and an absolute path inside it into a path on disk.
-func (l *Library) resolve(p domain.Principal, device, rel string) (string, string, error) {
-	devDir, err := l.deviceDir(p.User.ID, device)
+func (l *Library) resolve(ctx context.Context, p domain.Principal, device, rel string) (string, string, error) {
+	devDir, err := l.deviceDir(ctx, p.User.ID, device)
 	if err != nil {
 		return "", "", err
 	}
@@ -671,7 +767,7 @@ var errNoPath = domain.NotFound("There is no file or folder at this path.")
 
 // Browse lists a folder of a device, folders first. The server's .wub folder is hidden.
 func (l *Library) Browse(ctx context.Context, p domain.Principal, device, rel string) (domain.Entry, []domain.Entry, error) {
-	abs, clean, err := l.resolve(p, device, rel)
+	abs, clean, err := l.resolve(ctx, p, device, rel)
 	if err != nil {
 		return domain.Entry{}, nil, err
 	}
@@ -727,7 +823,7 @@ type LibraryDownload struct {
 }
 
 func (l *Library) Download(ctx context.Context, p domain.Principal, device, rel string) (LibraryDownload, error) {
-	abs, clean, err := l.resolve(p, device, rel)
+	abs, clean, err := l.resolve(ctx, p, device, rel)
 	if err != nil {
 		return LibraryDownload{}, err
 	}
@@ -804,12 +900,32 @@ func zipDir(ctx context.Context, dir, prefix string, skipMeta bool, w io.Writer)
 }
 
 // RemoveUserData deletes the user's plain storage (UserDataRemover).
+// The user is already gone from the database: the folder is found by its owner file.
 func (l *Library) RemoveUserData(_ context.Context, userID string) error {
-	dir, err := l.userDir(userID)
-	if err != nil {
+	if !idRe.MatchString(userID) {
+		return fmt.Errorf("invalid user id")
+	}
+	l.rename.Lock()
+	defer l.rename.Unlock()
+	l.folders.Delete(userID)
+	if err := os.RemoveAll(filepath.Join(l.root, userID)); err != nil {
 		return err
 	}
-	return os.RemoveAll(dir)
+	entries, err := os.ReadDir(l.root)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	for _, e := range entries {
+		if dir := filepath.Join(l.root, e.Name()); e.IsDir() && readOwner(dir) == userID {
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // --- verify ---
@@ -844,7 +960,7 @@ func (j LibraryVerifyJob) Run(ctx context.Context, run jobs.Run) (jobs.Outcome, 
 	for i, f := range all {
 		run.Report(jobs.Progress{Phase: "verifying", Done: int64(i), Total: int64(len(all)), Unit: "files",
 			BytesDone: done, BytesTotal: total})
-		devDir, err := l.deviceDir(userID, f.Device)
+		devDir, err := l.deviceDir(ctx, userID, f.Device)
 		if err != nil {
 			return jobs.Outcome{}, err
 		}
@@ -919,7 +1035,7 @@ const maxSelection = 10_000
 // DownloadSelection zips chosen files of a device. Paths are relative, as Files
 // returns them; ones that are not recorded files of the device are refused.
 func (l *Library) DownloadSelection(ctx context.Context, p domain.Principal, device string, paths []string) (LibraryDownload, error) {
-	devDir, err := l.deviceDir(p.User.ID, device)
+	devDir, err := l.deviceDir(ctx, p.User.ID, device)
 	if err != nil {
 		return LibraryDownload{}, err
 	}
@@ -1007,7 +1123,7 @@ const maxRemovePaths = 10_000
 // removes everything under it. Only the user asks for this: the server never
 // deletes plain files by itself.
 func (l *Library) Remove(ctx context.Context, p domain.Principal, device string, paths []string) (RemoveResult, error) {
-	devDir, err := l.deviceDir(p.User.ID, device)
+	devDir, err := l.deviceDir(ctx, p.User.ID, device)
 	if err != nil {
 		return RemoveResult{}, err
 	}
@@ -1111,7 +1227,7 @@ func removeEmptyDirs(dir string) {
 
 // RemoveDevice deletes a device's whole plain copy: files, versions and checksums.
 func (l *Library) RemoveDevice(ctx context.Context, userID, device string) (RemoveResult, error) {
-	devDir, err := l.deviceDir(userID, device)
+	devDir, err := l.deviceDir(ctx, userID, device)
 	if err != nil {
 		return RemoveResult{}, err
 	}
@@ -1151,7 +1267,7 @@ type SyncResult struct {
 // copies are recorded as versions. versionsRel is relative to the device folder.
 func (l *Library) Sync(ctx context.Context, userID, device string,
 	fill func(devDir, versionsRel string) error, report func(done int)) (SyncResult, error) {
-	devDir, err := l.deviceDir(userID, device)
+	devDir, err := l.deviceDir(ctx, userID, device)
 	if err != nil {
 		return SyncResult{}, err
 	}

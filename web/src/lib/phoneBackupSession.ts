@@ -138,7 +138,7 @@ export const backup = {
 // --- per-device choices kept in this browser --------------------------------
 
 const destKey = (dev: Device) => `wub.phoneDest:${session.user?.id ?? ""}:${dev.id}`;
-const folderKey = (dev: Device) => `${session.user?.id ?? ""}:${dev.id}`;
+export const folderKey = (dev: Device) => `${session.user?.id ?? ""}:${dev.id}`;
 
 export function savedDestination(dev: Device): Destination {
   return localStorage.getItem(destKey(dev)) === "folder" ? "folder" : "server";

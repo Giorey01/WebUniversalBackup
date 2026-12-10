@@ -59,7 +59,7 @@ func (c *deviceController) storage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, storageJSON{DiskTotal: st.DiskTotal, DiskFree: st.DiskFree, UsedByYou: st.UsedByUser,
-		Categories: toCategoriesJSON(st.Categories)})
+		PlainBytes: st.PlainBytes, Encrypted: st.Encrypted, Folder: st.Folder, Categories: toCategoriesJSON(st.Categories)})
 }
 
 func (c *deviceController) erase(w http.ResponseWriter, r *http.Request) {

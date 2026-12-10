@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
@@ -46,18 +47,34 @@ type StorageStats struct {
 	DiskTotal  int64 // the library disk
 	DiskFree   int64
 	UsedByUser int64 // plain copies plus the encrypted repository
+	PlainBytes int64
+	Encrypted  int64
 	Categories []CategoryStat
+	Folder     string // the user's folder of plain copies, as the owner sees it
+}
+
+// UserFolders finds a user's folder of plain copies (Library.UserFolder).
+type UserFolders interface {
+	UserFolder(ctx context.Context, userID string) (string, error)
+}
+
+// ShowFolders lets Storage say where the plain copies are: folders under
+// root are shown under display (the host's path when the server runs in Docker).
+func (d *Devices) ShowFolders(f UserFolders, root, display string) {
+	d.folders, d.folderRoot, d.folderDisplay = f, root, display
 }
 
 // Devices summarizes the user's devices and the space their backups take.
 type Devices struct {
-	store     DeviceStore
-	library   LibraryStore
-	snapshots *Snapshots
-	repos     *Repositories
-	diskDir   string
-	log       *slog.Logger
-	jobs      JobStarter // starts device_erase; nil refuses Erase
+	folders                   UserFolders
+	folderRoot, folderDisplay string
+	store                     DeviceStore
+	library                   LibraryStore
+	snapshots                 *Snapshots
+	repos                     *Repositories
+	diskDir                   string
+	log                       *slog.Logger
+	jobs                      JobStarter // starts device_erase; nil refuses Erase
 }
 
 func NewDevices(store DeviceStore, library LibraryStore, snapshots *Snapshots, repos *Repositories, diskDir string, log *slog.Logger, jobs JobStarter) *Devices {
@@ -217,7 +234,7 @@ func (d *Devices) Storage(ctx context.Context, p domain.Principal) (StorageStats
 	}
 	var all []domain.LibraryFile
 	for _, ld := range devices {
-		st.UsedByUser += ld.Bytes
+		st.PlainBytes += ld.Bytes
 		files, err := d.library.AllLibraryFiles(ctx, p.User.ID, ld.Name)
 		if err != nil {
 			return StorageStats{}, err
@@ -227,7 +244,16 @@ func (d *Devices) Storage(ctx context.Context, p domain.Principal) (StorageStats
 	st.Categories = categorize(all)
 	if d.repos != nil {
 		if n, err := d.repos.Size(ctx, p.User.ID); err == nil {
-			st.UsedByUser += n
+			st.Encrypted = n
+		}
+	}
+	st.UsedByUser = st.PlainBytes + st.Encrypted
+	if d.folders != nil {
+		if dir, err := d.folders.UserFolder(ctx, p.User.ID); err == nil {
+			if rel, err := filepath.Rel(d.folderRoot, dir); err == nil && !strings.HasPrefix(rel, "..") {
+				dir = filepath.Join(d.folderDisplay, rel)
+			}
+			st.Folder = dir
 		}
 	}
 	return st, nil

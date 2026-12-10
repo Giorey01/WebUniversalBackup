@@ -119,7 +119,16 @@ func serve() error {
 	jm := jobs.NewManager(st, log, cfg.Workers)
 	snapshots := service.NewSnapshots(repos)
 	library := service.NewLibrary(st, cfg.LibraryDir, log)
+	library.SetUsers(st)
+	if users, err := st.ListUsers(ctx); err == nil {
+		ids := make([]string, len(users))
+		for i, u := range users {
+			ids[i] = u.ID
+		}
+		library.MigrateUserFolders(ctx, ids)
+	}
 	devices := service.NewDevices(st, st, snapshots, repos, cfg.LibraryDir, log, jm)
+	devices.ShowFolders(library, cfg.LibraryDir, cfg.LibraryDisplayDir)
 	presence := service.NewPresence(st, 15*time.Second)
 	wifi := startAndroidWiFi(ctx, cfg, st, presence, log)
 	// Before any job runs: finish or undo plain imports a crash interrupted.

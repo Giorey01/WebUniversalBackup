@@ -1098,11 +1098,18 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [disk_total, disk_free, used_by_you, categories]
+                required: [disk_total, disk_free, used_by_you, plain_bytes, encrypted_bytes, folder, categories]
                 properties:
-                  disk_total: { type: integer, description: Size of the disk holding plain copies. }
+                  disk_total: { type: integer, description: Size of the whole disk holding plain copies (all its content, not only backups). }
                   disk_free: { type: integer }
                   used_by_you: { type: integer, description: Your plain copies plus your encrypted repository. }
+                  plain_bytes: { type: integer, description: Your plain copies. }
+                  encrypted_bytes: { type: integer, description: Your encrypted repository. }
+                  folder:
+                    type: string
+                    description: |
+                      Your folder of plain copies on the server's disk, named after your email
+                      (each device is a subfolder). Empty when unknown.
                   categories:
                     type: array
                     description: Plain copies only.

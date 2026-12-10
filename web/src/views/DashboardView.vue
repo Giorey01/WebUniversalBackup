@@ -16,6 +16,7 @@ import { live, liveByDevice } from "../lib/live";
 import { backup, stop as stopPhoneBackup } from "../lib/phoneBackupSession";
 import type { JobLike } from "../lib/jobResult";
 import StorageBreakdown from "../components/StorageBreakdown.vue";
+import PathLine from "../components/PathLine.vue";
 import { cloud, providerInfo, providerLabel, refreshCloud } from "../lib/cloud";
 import Icon from "../components/Icon.vue";
 
@@ -72,7 +73,7 @@ const needsMFA = computed(() => loadError.value?.code === "mfa_enrollment_requir
 
 const storage = computed(() => overview.storage);
 const plainBytes = computed(() => storage.value?.categories.reduce((n, c) => n + c.bytes, 0) ?? 0);
-const encrypted = computed(() => Math.max(0, (storage.value?.used_by_you ?? 0) - plainBytes.value));
+const encrypted = computed(() => storage.value?.encrypted_bytes ?? Math.max(0, (storage.value?.used_by_you ?? 0) - plainBytes.value));
 const deviceCount = computed(() => {
   const n = overview.devices?.length;
   return n === undefined ? "" : `${n} ${n === 1 ? "dispositivo" : "dispositivi"}`;
@@ -157,10 +158,14 @@ const deviceCount = computed(() => {
             <span class="badge">Collega</span>
           </RouterLink>
           <article class="panel">
-            <div class="kv"><span class="title-md strong">Spazio di Archiviazione</span><span v-if="storage" class="mono-md">{{ bytes(storage.used_by_you) }} / {{ bytes(storage.disk_total) }}</span></div>
+            <div class="kv"><span class="title-md strong">I tuoi backup</span><span v-if="storage" class="mono-md">{{ bytes(storage.used_by_you) }}</span></div>
             <template v-if="storage">
-              <p class="body-sm">I tuoi backup sul disco del server. Liberi: {{ bytes(storage.disk_free) }}.</p>
+              <p class="body-sm">
+                Copia semplice {{ bytes(storage.plain_bytes) }}<template v-if="storage.encrypted_bytes"> · cifrati {{ bytes(storage.encrypted_bytes) }}</template>
+                · {{ bytes(storage.disk_free) }} liberi sul disco del server.
+              </p>
               <StorageBreakdown :categories="storage.categories" :encrypted="encrypted" />
+              <PathLine v-if="storage.folder" class="where" label="Cartella sul server" :path="storage.folder" />
             </template>
             <p v-else class="body-sm">Caricamento…</p>
           </article>
@@ -184,6 +189,7 @@ const deviceCount = computed(() => {
   border: 1.5px dashed var(--outline-variant); border-radius: var(--r-xl); padding: var(--gap-lg);
   display: flex; flex-direction: column; gap: var(--gap-sm); align-items: flex-start;
 }
+.where { margin-top: var(--gap-sm); }
 .cloud-cta { display: flex; align-items: center; gap: var(--gap-sm); color: inherit; text-decoration: none; }
 .cloud-cta:hover { border-color: var(--primary); }
 .cloud-cta .who { flex: 1; }

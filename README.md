@@ -46,7 +46,7 @@ invece di crearne uno nuovo.
 
 | | Copia semplice | Cifrato |
 |---|---|---|
-| Dove | Una cartella per dispositivo (`WUB_LIBRARY_DIR/<utente>/<dispositivo>/`) | Repository restic dell'utente |
+| Dove | Una cartella per dispositivo (`WUB_LIBRARY_DIR/<email>/<dispositivo>/`) | Repository restic dell'utente |
 | Si apre | Subito, con qualsiasi programma (anche Immich o un file manager) | Dalla webapp o con restic |
 | File cambiati | La versione nuova sostituisce quella vecchia, che resta in `.wub/versions/` | Ogni backup è una versione |
 | Cancellazioni | Mai: un file tolto dal telefono resta nel backup | Solo se elimini tu un backup |
@@ -125,6 +125,20 @@ dice cosa manca nel backup («Da salvare: 120 foto/video, 3 documenti · 1,2 GB�
 Il telefono viene solo letto: il programma non scrive e non cancella mai niente
 sul telefono. Il backup continua se cambi pagina; la card mostra l'avanzamento e
 *Mostra backup* riapre la finestra.
+
+### Dove sono i file
+
+Le copie semplici stanno in `WUB_LIBRARY_DIR/<la tua email>/<dispositivo>/` (le
+cartelle create con versioni precedenti, che avevano l'id dell'utente, vengono
+rinominate all'avvio). In *Archivio*, «Dove si trova questo backup» mostra il
+percorso sul server, la cartella scelta su questo PC e quale cartella del telefono
+finisce dove: le foto di `DCIM`, `Pictures` e `Movies` vanno in `Foto/<album>/`
+(o `Foto/<anno>/<mese>/`), WhatsApp e Telegram in `WhatsApp/` e `Telegram/`,
+`Documents` in `Documenti/`, `Download` in `Download/`, la musica e le registrazioni
+in `Audio/`.
+
+La barra in basso a sinistra mostra quanto occupano i tuoi backup e lo spazio
+libero sul disco; l'occupazione dell'intero disco la vede l'admin in *Impostazioni*.
 
 ### Eliminare backup
 
@@ -239,6 +253,7 @@ Altri lavori partono dalla loro risorsa: `upload_backup` (`POST /v1/uploads/{id}
 | `WUB_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `WUB_ANDROID_WIFI` | `on` | Cerca i telefoni Android abbinati sul Wi-Fi di casa (serve `adb` e la rete dell'host) |
 | `WUB_ADB_BIN` | `adb` | Eseguibile adb (nell'immagine Docker c'è già) |
+| `WUB_LIBRARY_DISPLAY_DIR` | `WUB_LIBRARY_DIR` | Come mostrare nell'app il percorso delle copie semplici: in Docker, la cartella dell'host montata su `WUB_LIBRARY_DIR` |
 | `WUB_RCLONE_BIN` | `rclone` | Eseguibile rclone per i Servizi Cloud (nell'immagine Docker c'è già); se manca i Servizi Cloud sono disattivati |
 | `WUB_AGENT_DIR` | `/usr/local/share/wub-agent` | Cartella con l'agente desktop offerto per il download |
 

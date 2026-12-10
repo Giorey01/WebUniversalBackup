@@ -9,6 +9,8 @@ import StorageBreakdown from "../components/StorageBreakdown.vue";
 import FileTable from "../components/FileTable.vue";
 import SnapshotTable from "../components/SnapshotTable.vue";
 import Icon from "../components/Icon.vue";
+import DeviceWhere from "../components/DeviceWhere.vue";
+import { refreshCloud } from "../lib/cloud";
 
 // The page owns the address (device, view, category, search); the tables own
 // their rows, selection and actions.
@@ -71,7 +73,10 @@ watch(
   { immediate: true },
 );
 
-onMounted(() => refreshOverview().catch((e) => (overviewError.value = errorText(e))));
+onMounted(() => {
+  refreshOverview().catch((e) => (overviewError.value = errorText(e)));
+  void refreshCloud();
+});
 
 function setQuery(q: Record<string, string | undefined>) {
   router.replace({ query: { ...route.query, ...q } });
@@ -112,6 +117,7 @@ const onFilesDeleted = () => {
         <span class="mono-md">{{ savedText }}</span>
       </div>
       <StorageBreakdown v-if="device" :categories="device.categories" :encrypted="device.snapshot_bytes" inline />
+      <DeviceWhere v-if="device" :device="device" />
       <div v-if="bothKinds" class="row">
         <div class="tabs" role="group" aria-label="Tipo di backup">
           <button :class="{ on: view === 'chiaro' }" :aria-pressed="view === 'chiaro'" @click="setQuery({ vista: 'chiaro' })">Copia semplice</button>

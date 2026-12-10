@@ -2832,11 +2832,20 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description Size of the disk holding plain copies. */
+                        /** @description Size of the whole disk holding plain copies (all its content */
                         disk_total: number;
                         disk_free: number;
                         /** @description Your plain copies plus your encrypted repository. */
                         used_by_you: number;
+                        /** @description Your plain copies. */
+                        plain_bytes: number;
+                        /** @description Your encrypted repository. */
+                        encrypted_bytes: number;
+                        /**
+                         * @description Your folder of plain copies on the server's disk, named after your email
+                         *     (each device is a subfolder). Empty when unknown.
+                         */
+                        folder: string;
                         /** @description Plain copies only. */
                         categories: components["schemas"]["CategoryStat"][];
                     };

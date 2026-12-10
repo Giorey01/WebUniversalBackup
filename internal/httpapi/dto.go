@@ -216,6 +216,9 @@ type storageJSON struct {
 	DiskTotal  int64          `json:"disk_total"`
 	DiskFree   int64          `json:"disk_free"`
 	UsedByYou  int64          `json:"used_by_you"`
+	PlainBytes int64          `json:"plain_bytes"`
+	Encrypted  int64          `json:"encrypted_bytes"`
+	Folder     string         `json:"folder"`
 	Categories []categoryJSON `json:"categories"`
 }
 
