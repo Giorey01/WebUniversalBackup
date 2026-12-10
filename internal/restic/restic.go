@@ -164,6 +164,8 @@ type Status struct {
 	FilesDone   int64   `json:"files_done"`
 	TotalBytes  int64   `json:"total_bytes"`
 	BytesDone   int64   `json:"bytes_done"`
+	// CurrentFiles are the files restic is reading now (absolute paths).
+	CurrentFiles []string `json:"current_files"`
 }
 
 // Summary is restic's report at the end of a backup or stored with a snapshot.

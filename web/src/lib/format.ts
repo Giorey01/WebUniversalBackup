@@ -92,6 +92,7 @@ export const platformLabel: Record<string, string> = {
 };
 
 export const phaseLabel: Record<string, string> = {
+  receiving: "Copia dei file dal telefono",
   "opening repository": "Apertura dell'archivio cifrato",
   "backing up": "Salvataggio cifrato dei file",
   storing: "Copia dei file nella cartella del dispositivo",

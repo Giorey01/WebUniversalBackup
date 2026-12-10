@@ -2,9 +2,17 @@
 import { computed } from "vue";
 import type { JobLike } from "../lib/jobResult";
 import { bytes, duration, kindLabel, phaseLabel, relativeDay, statusLabel } from "../lib/format";
+import type { FileInFlight } from "../lib/phoneRun";
 import Icon from "./Icon.vue";
 
-const { job, last = null, speed, detailed = false } = defineProps<{ job: JobLike | null; last?: JobLike | null; speed: number; detailed?: boolean }>();
+const { job, last = null, speed, detailed = false, files } = defineProps<{
+  job: JobLike | null;
+  last?: JobLike | null;
+  speed: number;
+  detailed?: boolean;
+  /** The files being copied now, when the copy runs in this browser. */
+  files?: readonly FileInFlight[];
+}>();
 defineEmits<{ cancel: [job: JobLike] }>();
 
 const p = computed(() => job?.progress ?? {});
@@ -16,6 +24,15 @@ const pct = computed(() => {
   if (v.total) return Math.min(100, Math.floor(((v.done ?? 0) / v.total) * 100));
   return 0;
 });
+/** What is being copied right now: from the browser, or as the server reports it. */
+const inFlight = computed<FileInFlight[]>(() => {
+  const list = files ?? (p.value.current ?? []).map((path) => ({ path }));
+  return list.slice(0, 3).map((f) => ({ ...f }));
+});
+const splitPath = (path: string) => {
+  const i = path.lastIndexOf("/");
+  return { name: path.slice(i + 1), dir: i < 0 ? "" : path.slice(0, i) };
+};
 const title = computed(() => {
   const j = job!;
   const what = j.kind === "upload_backup" ? (dry.value ? "Simulazione in corso" : "Backup in corso") : kindLabel[j.kind] ?? j.kind;
@@ -80,6 +97,14 @@ const lastLine = computed(() => {
       <div class="bar" role="progressbar" aria-label="Avanzamento" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="pct">
         <span :style="{ width: pct + '%' }" />
       </div>
+      <ul v-if="inFlight.length" class="in-flight" aria-label="File in corso">
+        <li v-for="f in inFlight" :key="f.path">
+          <Icon name="sync" :size="14" class="spin" />
+          <span class="f-name" :title="f.path">{{ splitPath(f.path).name }}</span>
+          <span v-if="splitPath(f.path).dir" class="f-dir" :title="f.path">{{ splitPath(f.path).dir }}</span>
+          <span v-if="f.size" class="f-size mono">{{ bytes(f.sent ?? 0) }} / {{ bytes(f.size) }}</span>
+        </li>
+      </ul>
       <div v-if="detailed && p.total" class="kv mono-md"><span>{{ bytes(p.bytes_done ?? 0) }} trasferiti su {{ bytes(p.bytes_total ?? 0) }}</span><span>{{ p.done ?? 0 }} / {{ p.total }} file</span></div>
       <div v-if="steps.length" class="steps">
         <div v-for="s in steps" :key="s.label" class="step" :class="s.state">
@@ -113,6 +138,12 @@ const lastLine = computed(() => {
 .hero-stats { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--gap-sm); }
 .stats-left { display: flex; align-items: baseline; gap: var(--gap-sm); }
 .stats-right { display: flex; align-items: baseline; gap: var(--gap-md); font-size: 12px; color: var(--on-surface-variant); }
+.in-flight { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 18px; }
+.in-flight li { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--on-surface-variant); }
+.in-flight :deep(svg) { flex: none; color: var(--primary); }
+.f-name { color: var(--on-surface); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+.f-dir { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; flex: 1 1 0; min-width: 0; }
+.f-size { flex: none; margin-left: auto; }
 .steps { display: grid; gap: var(--gap-sm); grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (min-width: 900px) { .steps { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .step {

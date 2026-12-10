@@ -166,6 +166,15 @@ type Stats struct {
 	Checks         int64 `json:"checks"`
 	TotalChecks    int64 `json:"totalChecks"`
 	Errors         int64 `json:"errors"`
+	// Transferring are the files being copied now.
+	Transferring []Transfer `json:"transferring"`
+}
+
+// Transfer is a file being copied.
+type Transfer struct {
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+	Bytes int64  `json:"bytes"`
 }
 
 // Failure is a file rclone could not copy.

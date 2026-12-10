@@ -47,6 +47,9 @@ type Progress struct {
 	Unit       string `json:"unit,omitempty"`
 	BytesDone  int64  `json:"bytes_done,omitempty"`
 	BytesTotal int64  `json:"bytes_total,omitempty"`
+	// Current names the files being worked on now (a few at most), relative to
+	// the device: shown to the job's owner, never logged.
+	Current []string `json:"current,omitempty"`
 }
 
 // Run is passed to a handler. Report must not be called after the handler returns.

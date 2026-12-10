@@ -6,12 +6,16 @@ import { overview } from "../lib/overview";
 import { activeStatuses, bytes, logTime, statusLabel } from "../lib/format";
 import { exclusionsOf, isDryRun, jobBytes, jobTitle, resultSummary, type JobLike } from "../lib/jobResult";
 import ActiveJobCard from "../components/ActiveJobCard.vue";
+import { cancelRun, phoneFiles, phoneRun } from "../lib/phoneRun";
 import Icon from "../components/Icon.vue";
 
 type Tone = "ok" | "warn" | "error" | "live" | "muted";
 type Filter = "all" | "done" | "running" | "warn";
 
 const { jobs, hasOlder, active, speed, cancel, refresh, loadOlder, error } = useJobs({ limit: 50 });
+// A phone copying from this browser, before its files reach the server.
+const running = computed(() => active.value ?? phoneRun.value);
+const runningFiles = computed(() => (active.value ? undefined : phoneFiles.value));
 const filter = shallowRef<Filter>("all");
 const msg = shallowRef("");
 const opError = shallowRef("");
@@ -127,7 +131,7 @@ const freeSpace = () =>
   <div class="stack">
     <p v-if="msg" class="ok">{{ msg }}</p>
     <p v-if="opError || error" class="error">{{ opError || error }}</p>
-    <ActiveJobCard :job="active" :speed="speed" detailed @cancel="cancel" />
+    <ActiveJobCard :job="running" :files="runningFiles" :speed="speed" detailed @cancel="(j) => cancelRun(j, cancel)" />
 
     <section>
       <div class="section-title"><h2>Riepilogo</h2><span>ultimi {{ rows.length }} lavori</span></div>

@@ -307,7 +307,7 @@ type ImportResult struct {
 // Import moves complete staged files into the device folder. With dryRun it only
 // hashes them and reports what it would do. Per-file problems become exclusions.
 func (l *Library) Import(ctx context.Context, userID, device, stagingDir string, files []domain.UploadFile,
-	dryRun bool, report func(done, total int, bytesDone, bytesTotal int64)) (ImportResult, error) {
+	dryRun bool, report func(done, total int, bytesDone, bytesTotal int64, current string)) (ImportResult, error) {
 	devDir, err := l.deviceDir(ctx, userID, device)
 	if err != nil {
 		return ImportResult{}, err
@@ -336,7 +336,7 @@ func (l *Library) Import(ctx context.Context, userID, device, stagingDir string,
 		if err := ctx.Err(); err != nil {
 			return ImportResult{}, err
 		}
-		report(i, len(files), bytesDone, bytesTotal)
+		report(i, len(files), bytesDone, bytesTotal, f.Path)
 		bytesDone += f.Size
 		if err := validateLibraryPath(f.Path); err != nil {
 			res.Exclusions = append(res.Exclusions, domain.Exclusion{Item: "/" + f.Path, Reason: "reserved path"})
@@ -362,7 +362,7 @@ func (l *Library) Import(ctx context.Context, userID, device, stagingDir string,
 			res.Summary.Unchanged++
 		}
 	}
-	report(len(files), len(files), bytesTotal, bytesTotal)
+	report(len(files), len(files), bytesTotal, bytesTotal, "")
 	if !dryRun && (res.Summary.New > 0 || res.Summary.Changed > 0) {
 		if err := l.WriteManifest(context.WithoutCancel(ctx), userID, device); err != nil {
 			return ImportResult{}, fmt.Errorf("write manifest: %w", err)

@@ -1474,6 +1474,8 @@ export interface components {
             unit?: string;
             bytes_done?: number;
             bytes_total?: number;
+            /** @description The files being worked on now (a few at most), as paths of the device. */
+            current?: string[];
         };
         Exclusion: {
             item: string;

@@ -2105,6 +2105,10 @@ components:
         unit: { type: string }
         bytes_done: { type: integer }
         bytes_total: { type: integer }
+        current:
+          type: array
+          items: { type: string }
+          description: "The files being worked on now (a few at most), as paths of the device."
 
     Exclusion:
       type: object

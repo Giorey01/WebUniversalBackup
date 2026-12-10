@@ -600,7 +600,7 @@ func (j UploadBackupJob) Run(ctx context.Context, run jobs.Run) (out jobs.Outcom
 		DryRun: params.DryRun,
 	}, func(s restic.Status) {
 		run.Report(jobs.Progress{Phase: "backing up", Done: s.FilesDone, Total: s.TotalFiles, Unit: "files",
-			BytesDone: s.BytesDone, BytesTotal: s.TotalBytes})
+			BytesDone: s.BytesDone, BytesTotal: s.TotalBytes, Current: currentFiles(dir, s.CurrentFiles)})
 	})
 	if err != nil {
 		return jobs.Outcome{}, err
@@ -650,9 +650,13 @@ func (j UploadBackupJob) runPlain(ctx context.Context, run jobs.Run, up domain.U
 		phase = "comparing"
 	}
 	res, err := j.Library.Import(ctx, up.UserID, up.DeviceName, dir, files, dryRun,
-		func(done, total int, bytesDone, bytesTotal int64) {
-			run.Report(jobs.Progress{Phase: phase, Done: int64(done), Total: int64(total), Unit: "files",
-				BytesDone: bytesDone, BytesTotal: bytesTotal})
+		func(done, total int, bytesDone, bytesTotal int64, current string) {
+			p := jobs.Progress{Phase: phase, Done: int64(done), Total: int64(total), Unit: "files",
+				BytesDone: bytesDone, BytesTotal: bytesTotal}
+			if current != "" {
+				p.Current = []string{current}
+			}
+			run.Report(p)
 		})
 	if err != nil {
 		return jobs.Outcome{}, err
@@ -687,4 +691,27 @@ func (u *Uploads) finish(ctx context.Context, userID, uploadID, dir string) {
 	if err := os.RemoveAll(dir); err != nil {
 		u.log.Error("remove staged files", "upload_id", uploadID, "err", err)
 	}
+}
+
+// currentFiles turns the paths restic reports (absolute, under dir) into the
+// paths of the device, at most three.
+func currentFiles(dir string, paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		if len(out) == 3 {
+			break
+		}
+		if filepath.IsAbs(p) {
+			if rel, err := filepath.Rel(dir, p); err == nil && !strings.HasPrefix(rel, "..") {
+				p = rel
+			} else {
+				continue
+			}
+		}
+		p = strings.TrimPrefix(filepath.ToSlash(p), "./")
+		if p != "" && p != "." {
+			out = append(out, p)
+		}
+	}
+	return out
 }

@@ -506,8 +506,14 @@ func (j CloudBackupJob) Run(ctx context.Context, run jobs.Run) (jobs.Outcome, er
 				BackupDir: filepath.Join(devDir, filepath.FromSlash(versionsRel)),
 				Exclude:   []string{"/" + metaDir + "/**"},
 			}, func(s rclone.Stats) {
+				var current []string
+				for _, t := range s.Transferring {
+					if len(current) < 3 && t.Name != "" {
+						current = append(current, t.Name)
+					}
+				}
 				run.Report(jobs.Progress{Phase: "copying", Done: s.Transfers, Total: s.TotalTransfers, Unit: "files",
-					BytesDone: s.Bytes, BytesTotal: s.TotalBytes})
+					BytesDone: s.Bytes, BytesTotal: s.TotalBytes, Current: current})
 			})
 			copied = r
 			return state, "", err

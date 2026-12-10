@@ -13,7 +13,7 @@ import EraseDeviceDialog from "../components/EraseDeviceDialog.vue";
 import ConnectPhoneDialog from "../components/ConnectPhoneDialog.vue";
 import LivePhones from "../components/LivePhones.vue";
 import { live, liveByDevice } from "../lib/live";
-import { backup, stop as stopPhoneBackup } from "../lib/phoneBackupSession";
+import { cancelRun, phoneFiles, phoneRun } from "../lib/phoneRun";
 import type { JobLike } from "../lib/jobResult";
 import StorageBreakdown from "../components/StorageBreakdown.vue";
 import PathLine from "../components/PathLine.vue";
@@ -23,28 +23,11 @@ import Icon from "../components/Icon.vue";
 const { jobs, active, speed, cancel, error } = useJobs({ limit: 10 });
 const last = computed(() => jobs.value.find((j) => !activeStatuses.includes(j.status)) ?? null);
 
-// A phone copying from this browser has no server job until its files arrive:
-// show it here too, so «Nessun backup in corso» is never shown while it runs.
-const PHONE_RUN = "phone-in-browser";
-const shown = computed<JobLike | null>(() => {
-  if (active.value) return active.value;
-  if (backup.phase.value !== "sending") return null;
-  const p = backup.progress.value;
-  const now = new Date().toISOString();
-  return {
-    id: PHONE_RUN,
-    kind: "upload_backup",
-    status: "running",
-    params: { device: backup.device.value?.name ?? "" },
-    progress: { phase: "receiving", bytes_done: p.sent, bytes_total: p.total, done: p.done, total: p.files, unit: "files" },
-    created_at: now,
-    updated_at: now,
-  };
-});
-function onCancel(j: JobLike) {
-  if (j.id === PHONE_RUN) stopPhoneBackup();
-  else cancel(j);
-}
+// A phone copying from this browser shows here too, so «Nessun backup in corso»
+// is never shown while it runs.
+const shown = computed<JobLike | null>(() => active.value ?? phoneRun.value);
+const shownFiles = computed(() => (active.value ? undefined : phoneFiles.value));
+const onCancel = (j: JobLike) => cancelRun(j, cancel);
 const themeLabel = themes.find((t) => t.id === savedTheme())?.label ?? "Tema";
 const dialog = useTemplateRef<InstanceType<typeof DeviceDialog>>("dialog");
 const eraseDialog = useTemplateRef<InstanceType<typeof EraseDeviceDialog>>("eraseDialog");
@@ -94,7 +77,7 @@ const deviceCount = computed(() => {
 
   <div class="stack">
     <p v-if="error" class="error">{{ error }}</p>
-    <ActiveJobCard :job="shown" :last="last" :speed="speed" @cancel="onCancel" />
+    <ActiveJobCard :job="shown" :files="shownFiles" :last="last" :speed="speed" @cancel="onCancel" />
 
     <LivePhones ref="livePhones" @connect="connect?.open()" />
 
