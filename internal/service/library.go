@@ -65,10 +65,21 @@ type Library struct {
 	log     *slog.Logger
 	devices keyedMutex // one import or recovery at a time per user and device
 
-	users   LibraryUsers // nil: folders are named after user ids
-	folders sync.Map     // user id → folder name
-	rename  sync.Mutex   // folder renames and creations
+	watcher LibraryWatcher // nil: nobody is told about changes
+	users   LibraryUsers   // nil: folders are named after user ids
+	folders sync.Map       // user id → folder name
+	rename  sync.Mutex     // folder renames and creations
 }
+
+// LibraryWatcher hears about changes to plain copies (thumbnails follow them).
+// device is "" when a whole user's storage was removed.
+type LibraryWatcher interface {
+	LibraryChanged(userID, device string)
+	LibraryRemoved(userID, device string)
+}
+
+// SetWatcher tells w about every change.
+func (l *Library) SetWatcher(w LibraryWatcher) { l.watcher = w }
 
 // LibraryUsers finds a user's email, which names their folder.
 type LibraryUsers interface {
@@ -738,6 +749,9 @@ func (l *Library) WriteManifest(ctx context.Context, userID, device string) erro
 	if err := tmp.Close(); err != nil {
 		return err
 	}
+	if l.watcher != nil {
+		l.watcher.LibraryChanged(userID, device)
+	}
 	return os.Rename(tmp.Name(), filepath.Join(devDir, metaDir, "MANIFEST.sha256"))
 }
 
@@ -904,6 +918,9 @@ func zipDir(ctx context.Context, dir, prefix string, skipMeta bool, w io.Writer)
 func (l *Library) RemoveUserData(_ context.Context, userID string) error {
 	if !idRe.MatchString(userID) {
 		return fmt.Errorf("invalid user id")
+	}
+	if l.watcher != nil {
+		l.watcher.LibraryRemoved(userID, "")
 	}
 	l.rename.Lock()
 	defer l.rename.Unlock()
@@ -1244,6 +1261,9 @@ func (l *Library) RemoveDevice(ctx context.Context, userID, device string) (Remo
 	}
 	if err := l.store.DeleteLibraryDevice(ctx, userID, device); err != nil {
 		return RemoveResult{}, err
+	}
+	if l.watcher != nil {
+		l.watcher.LibraryRemoved(userID, device)
 	}
 	if err := os.RemoveAll(devDir); err != nil {
 		return res, fmt.Errorf("delete the device folder: %s", diskReason(err))

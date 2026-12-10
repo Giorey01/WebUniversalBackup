@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"time"
 
 	"github.com/giorey01/webuniversalbackup/internal/domain"
 	"github.com/giorey01/webuniversalbackup/internal/jobs"
@@ -122,6 +123,14 @@ type SnapshotService interface {
 	Delete(ctx context.Context, p domain.Principal, snapshotID string) error
 }
 
+// PreviewService shows plain copies: thumbnails, inline files, details.
+type PreviewService interface {
+	Thumbnail(ctx context.Context, p domain.Principal, device, rel, version, size string) (string, time.Time, error)
+	View(ctx context.Context, p domain.Principal, device, rel, version string) (service.ViewFile, error)
+	Open(ctx context.Context, p domain.Principal, device, rel, version string) (service.ViewFile, error)
+	Details(ctx context.Context, p domain.Principal, device, rel string) (service.FileDetails, error)
+}
+
 // CloudService connects cloud accounts and backs them up.
 type CloudService interface {
 	Available() string
@@ -150,6 +159,7 @@ type Services struct {
 	Presence  PresenceService
 	WiFi      AndroidWiFiService
 	Clouds    CloudService
+	Previews  PreviewService
 	Agents    []AgentBuild
 	Health    HealthChecker
 	// Web holds the built web app; nil serves the API only.

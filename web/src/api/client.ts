@@ -24,6 +24,7 @@ export type CloudAccount = components["schemas"]["CloudAccount"];
 export type CloudProvider = components["schemas"]["CloudProvider"];
 export type CloudStep = components["schemas"]["CloudStep"];
 export type CloudQuestion = NonNullable<CloudStep["question"]>;
+export type LibraryFileInfo = components["schemas"]["LibraryFileInfo"];
 
 // The browser sends the session cookie; the server checks the Origin header.
 export const api = createClient<paths>({ baseUrl: "", credentials: "same-origin" });

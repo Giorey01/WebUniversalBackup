@@ -140,6 +140,23 @@ in `Audio/`.
 La barra in basso a sinistra mostra quanto occupano i tuoi backup e lo spazio
 libero sul disco; l'occupazione dell'intero disco la vede l'admin in *Impostazioni*.
 
+### Archivio: sfogliare e vedere i file
+
+*Archivio* è un file manager in sola lettura delle copie semplici: cartelle con il
+percorso cliccabile, griglia di miniature o elenco, ordinamento per nome, data o
+dimensione, ricerca in tutto il dispositivo e selezione multipla (scarica in zip o
+elimina dal server). Un clic apre l'anteprima a schermo intero (foto, anche HEIC,
+video, audio, PDF e testo); le frecce passano al file vicino e *i* mostra le
+informazioni: data dello scatto, fotocamera, risoluzione, luogo (con link alla
+mappa), percorso sull'archivio, sul telefono e sul server, checksum e versioni
+precedenti, che si possono vedere o scaricare.
+
+Le miniature le prepara il server con ffmpeg e heif-convert e le tiene in
+`WUB_DATA_DIR/cache/thumbs` (si possono cancellare: vengono ricreate). Dopo ogni
+backup quelle di foto e video si preparano in sottofondo. Il server mostra nel
+browser solo i tipi che riconosce dal contenuto, non dal nome: un file HTML
+chiamato `.jpg` si può solo scaricare.
+
 ### Eliminare backup
 
 - **Singoli file**: in *Archivio* selezionali e premi *Elimina*. Spariscono dal
@@ -255,6 +272,8 @@ Altri lavori partono dalla loro risorsa: `upload_backup` (`POST /v1/uploads/{id}
 | `WUB_ADB_BIN` | `adb` | Eseguibile adb (nell'immagine Docker c'è già) |
 | `WUB_LIBRARY_DISPLAY_DIR` | `WUB_LIBRARY_DIR` | Come mostrare nell'app il percorso delle copie semplici: in Docker, la cartella dell'host montata su `WUB_LIBRARY_DIR` |
 | `WUB_RCLONE_BIN` | `rclone` | Eseguibile rclone per i Servizi Cloud (nell'immagine Docker c'è già); se manca i Servizi Cloud sono disattivati |
+| `WUB_FFMPEG_BIN`, `WUB_FFPROBE_BIN` | `ffmpeg`, `ffprobe` | Miniature e informazioni di video e audio nell'Archivio (nell'immagine Docker ci sono già); senza, i video mostrano solo l'icona |
+| `WUB_HEIF_CONVERT_BIN` | `heif-convert` | Miniature e anteprime delle foto HEIC (iPhone); senza, si usa ffmpeg |
 | `WUB_AGENT_DIR` | `/usr/local/share/wub-agent` | Cartella con l'agente desktop offerto per il download |
 
 ## Sicurezza

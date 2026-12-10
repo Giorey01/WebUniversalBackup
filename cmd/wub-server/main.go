@@ -27,6 +27,7 @@ import (
 	"github.com/giorey01/webuniversalbackup/internal/domain"
 	"github.com/giorey01/webuniversalbackup/internal/httpapi"
 	"github.com/giorey01/webuniversalbackup/internal/jobs"
+	"github.com/giorey01/webuniversalbackup/internal/media"
 	"github.com/giorey01/webuniversalbackup/internal/rclone"
 	"github.com/giorey01/webuniversalbackup/internal/service"
 	"github.com/giorey01/webuniversalbackup/internal/store"
@@ -129,6 +130,13 @@ func serve() error {
 	}
 	devices := service.NewDevices(st, st, snapshots, repos, cfg.LibraryDir, log, jm)
 	devices.ShowFolders(library, cfg.LibraryDir, cfg.LibraryDisplayDir)
+	tools := media.LookTools(cfg.FFmpegBin, cfg.FFprobeBin, cfg.HeifConvertBin)
+	if tools.FFmpeg == "" || tools.HeifConvert == "" {
+		log.Info("some preview tools are missing: videos or HEIC photos show an icon",
+			"ffmpeg", tools.FFmpeg != "", "heif_convert", tools.HeifConvert != "")
+	}
+	previews := service.NewPreviews(ctx, library, tools, filepath.Join(cfg.DataDir, "cache", "thumbs"), log)
+	library.SetWatcher(previews)
 	presence := service.NewPresence(st, 15*time.Second)
 	wifi := startAndroidWiFi(ctx, cfg, st, presence, log)
 	// Before any job runs: finish or undo plain imports a crash interrupted.
@@ -174,7 +182,7 @@ func serve() error {
 	}
 
 	srv := httpapi.New(cfg, httpapi.Services{
-		Accounts: accounts, Jobs: jm, Uploads: uploads, Snapshots: snapshots, Library: library, Devices: devices, Presence: presence, WiFi: wifi, Clouds: clouds, Health: st,
+		Accounts: accounts, Jobs: jm, Uploads: uploads, Snapshots: snapshots, Library: library, Devices: devices, Presence: presence, WiFi: wifi, Clouds: clouds, Previews: previews, Health: st,
 		Agents: httpapi.AgentDownloads(cfg.AgentDir),
 		Web:    web.Files(),
 	}, log, version)

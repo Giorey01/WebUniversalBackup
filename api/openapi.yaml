@@ -1335,6 +1335,79 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /v1/library/{device}/thumb:
+    get:
+      operationId: libraryThumbnail
+      summary: A small JPEG of a photo or video
+      description: |
+        Thumbnails are drawn by the server and kept in its cache, never in the
+        backup. `size=s` (default, at most 360 px) for grids, `size=l` (2048 px)
+        for full-screen previews. Add `v` (for example the file's modification
+        time) to let the browser keep it. 404 `no_thumbnail` for other files.
+      parameters:
+        - $ref: "#/components/parameters/Device"
+        - { name: path, in: query, required: true, schema: { type: string } }
+        - { name: size, in: query, schema: { type: string, enum: [s, l] } }
+        - { name: version, in: query, description: "An earlier version, as versions[].version of the file's info.", schema: { type: string } }
+        - { name: v, in: query, description: "Any value that changes with the file; makes the answer cacheable.", schema: { type: string } }
+      responses:
+        "200":
+          description: The thumbnail
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/library/{device}/view:
+    get:
+      operationId: viewLibraryFile
+      summary: Show a file in the browser (photos, videos, audio, PDF, plain text)
+      description: |
+        Served inline only when the file's content (not its name) is a photo,
+        video, audio, PDF or plain text, under a sandboxing CSP; HTML, SVG and
+        any other type answer 400 `not_viewable` and can only be downloaded.
+        Photos a browser cannot show (HEIC) come as a JPEG. Supports Range.
+        With `download=1` any file (or earlier version) is sent as an attachment.
+      parameters:
+        - $ref: "#/components/parameters/Device"
+        - { name: path, in: query, required: true, schema: { type: string } }
+        - { name: version, in: query, schema: { type: string } }
+        - { name: download, in: query, schema: { type: string, enum: ["1"] } }
+        - { name: v, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The file
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "206": { description: Part of the file (Range) }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/library/{device}/info:
+    get:
+      operationId: libraryFileInfo
+      summary: Everything known about a file of a plain copy
+      description: |
+        Size, dates, checksum, earlier versions (newest first) and, for photos and
+        videos, the shooting date, camera, size in pixels, place and duration.
+      parameters:
+        - $ref: "#/components/parameters/Device"
+        - { name: path, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The file's details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibraryFileInfo" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /v1/library/{device}/download:
     get:
       operationId: downloadFromLibrary
@@ -2068,6 +2141,43 @@ components:
                 properties:
                   value: { type: string }
                   help: { type: string }
+
+    LibraryFileInfo:
+      type: object
+      required: [path, name, size, modified_at, category, versions, media]
+      properties:
+        path: { type: string }
+        name: { type: string }
+        size: { type: integer }
+        modified_at: { type: string, format: date-time }
+        backed_up_at: { type: string, format: date-time }
+        sha256: { type: string }
+        category: { type: string, enum: [media, chats, documents, other] }
+        versions:
+          type: array
+          items:
+            type: object
+            required: [version, size, modified_at, archived_at]
+            properties:
+              version: { type: string, description: Pass as `version` to view, thumb or download it. }
+              size: { type: integer }
+              modified_at: { type: string, format: date-time }
+              archived_at: { type: string, format: date-time, description: When it was replaced by a newer copy. }
+        media:
+          type: object
+          required: [kind, viewable, thumbnail]
+          properties:
+            kind: { type: string, enum: [image, video, audio, pdf, text, other] }
+            mime: { type: string }
+            width: { type: integer }
+            height: { type: integer }
+            taken_at: { type: string, format: date-time }
+            camera: { type: string }
+            lat: { type: number }
+            lon: { type: number }
+            duration: { type: number, description: Seconds. }
+            viewable: { type: boolean, description: GET view shows it. }
+            thumbnail: { type: boolean, description: GET thumb can draw it. }
 
     DeviceEraseResult:
       type: object

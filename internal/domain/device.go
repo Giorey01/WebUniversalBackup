@@ -124,3 +124,7 @@ func (p BackupPrefs) Validate() error {
 	}
 	return nil
 }
+
+// IsPhotoOrVideo says, by extension, whether a file is a photo or a video,
+// wherever it is (chat media included).
+func IsPhotoOrVideo(p string) bool { return mediaExt[path.Ext(strings.ToLower(p))] }

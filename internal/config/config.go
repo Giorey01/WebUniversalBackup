@@ -48,6 +48,9 @@ type Config struct {
 	ADBBin string
 	// RcloneBin copies cloud accounts (iCloud, Google Drive…); cloud backups are off when it is missing.
 	RcloneBin string
+	// FFmpegBin, FFprobeBin and HeifConvertBin draw thumbnails of videos and
+	// HEIC photos and read their details; without them those files show an icon.
+	FFmpegBin, FFprobeBin, HeifConvertBin string
 	// AndroidWiFi turns on finding paired Android phones on the home network.
 	// It needs the server on the LAN itself (Docker host networking) for mDNS.
 	AndroidWiFi bool
@@ -88,6 +91,9 @@ func Load() (Config, error) {
 	c.LibraryDisplayDir = env("WUB_LIBRARY_DISPLAY_DIR", c.LibraryDir)
 	c.ADBBin = env("WUB_ADB_BIN", "adb")
 	c.RcloneBin = env("WUB_RCLONE_BIN", "rclone")
+	c.FFmpegBin = env("WUB_FFMPEG_BIN", "ffmpeg")
+	c.FFprobeBin = env("WUB_FFPROBE_BIN", "ffprobe")
+	c.HeifConvertBin = env("WUB_HEIF_CONVERT_BIN", "heif-convert")
 	switch v := env("WUB_ANDROID_WIFI", "on"); v {
 	case "on", "true", "1":
 		c.AndroidWiFi = true

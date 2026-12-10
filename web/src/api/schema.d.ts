@@ -867,6 +867,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/library/{device}/thumb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A small JPEG of a photo or video
+         * @description Thumbnails are drawn by the server and kept in its cache, never in the
+         *     backup. `size=s` (default, at most 360 px) for grids, `size=l` (2048 px)
+         *     for full-screen previews. Add `v` (for example the file's modification
+         *     time) to let the browser keep it. 404 `no_thumbnail` for other files.
+         */
+        get: operations["libraryThumbnail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/library/{device}/view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show a file in the browser (photos, videos, audio, PDF, plain text)
+         * @description Served inline only when the file's content (not its name) is a photo,
+         *     video, audio, PDF or plain text, under a sandboxing CSP; HTML, SVG and
+         *     any other type answer 400 `not_viewable` and can only be downloaded.
+         *     Photos a browser cannot show (HEIC) come as a JPEG. Supports Range.
+         *     With `download=1` any file (or earlier version) is sent as an attachment.
+         */
+        get: operations["viewLibraryFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/library/{device}/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Everything known about a file of a plain copy
+         * @description Size, dates, checksum, earlier versions (newest first) and, for photos and
+         *     videos, the shooting date, camera, size in pixels, place and duration.
+         */
+        get: operations["libraryFileInfo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/library/{device}/download": {
         parameters: {
             query?: never;
@@ -1415,6 +1483,48 @@ export interface components {
                     value: string;
                     help: string;
                 }[];
+            };
+        };
+        LibraryFileInfo: {
+            path: string;
+            name: string;
+            size: number;
+            /** Format: date-time */
+            modified_at: string;
+            /** Format: date-time */
+            backed_up_at?: string;
+            sha256?: string;
+            /** @enum {string} */
+            category: "media" | "chats" | "documents" | "other";
+            versions: {
+                /** @description Pass as `version` to view */
+                version: string;
+                size: number;
+                /** Format: date-time */
+                modified_at: string;
+                /**
+                 * Format: date-time
+                 * @description When it was replaced by a newer copy.
+                 */
+                archived_at: string;
+            }[];
+            media: {
+                /** @enum {string} */
+                kind: "image" | "video" | "audio" | "pdf" | "text" | "other";
+                mime?: string;
+                width?: number;
+                height?: number;
+                /** Format: date-time */
+                taken_at?: string;
+                camera?: string;
+                lat?: number;
+                lon?: number;
+                /** @description Seconds. */
+                duration?: number;
+                /** @description GET view shows it. */
+                viewable: boolean;
+                /** @description GET thumb can draw it. */
+                thumbnail: boolean;
             };
         };
         DeviceEraseResult: {
@@ -3068,6 +3178,106 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
+        };
+    };
+    libraryThumbnail: {
+        parameters: {
+            query: {
+                path: string;
+                size?: "s" | "l";
+                /** @description An earlier version, as versions[].version of the file's info. */
+                version?: string;
+                /** @description Any value that changes with the file; makes the answer cacheable. */
+                v?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The device folder's name. */
+                device: components["parameters"]["Device"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thumbnail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
+        };
+    };
+    viewLibraryFile: {
+        parameters: {
+            query: {
+                path: string;
+                version?: string;
+                download?: "1";
+                v?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The device folder's name. */
+                device: components["parameters"]["Device"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Part of the file (Range) */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
+        };
+    };
+    libraryFileInfo: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description The device folder's name. */
+                device: components["parameters"]["Device"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file's details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryFileInfo"];
+                };
+            };
             401: components["responses"]["Error"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];

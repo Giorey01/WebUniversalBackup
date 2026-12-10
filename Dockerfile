@@ -60,7 +60,8 @@ RUN --mount=type=secret,id=extra_ca,required=false \
 # version we test restores with and add our server next to it.
 FROM ${REGISTRY}restic/restic:${RESTIC_VERSION}
 # adb finds paired Android phones on the home Wi-Fi (WUB_ANDROID_WIFI).
-RUN apk add --no-cache android-tools
+# ffmpeg (with ffprobe) and heif-convert draw the archive's thumbnails and previews.
+RUN apk add --no-cache android-tools ffmpeg libheif-tools
 RUN addgroup -S -g 10001 wub && adduser -S -u 10001 -G wub -h /data wub \
     && mkdir -p /data && chown wub:wub /data && chmod 700 /data
 COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone

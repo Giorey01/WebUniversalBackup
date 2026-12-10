@@ -45,8 +45,11 @@ func Invalid(code, msg string) *Error         { return newErr(KindInvalid, code,
 func Unauthenticated(code, msg string) *Error { return newErr(KindUnauthenticated, code, msg) }
 func Forbidden(code, msg string) *Error       { return newErr(KindForbidden, code, msg) }
 func NotFound(msg string) *Error              { return newErr(KindNotFound, "not_found", msg) }
-func Conflict(code, msg string) *Error        { return newErr(KindConflict, code, msg) }
-func TooLarge(code, msg string) *Error        { return newErr(KindTooLarge, code, msg) }
+
+// Missing is NotFound with its own code.
+func Missing(code, msg string) *Error  { return newErr(KindNotFound, code, msg) }
+func Conflict(code, msg string) *Error { return newErr(KindConflict, code, msg) }
+func TooLarge(code, msg string) *Error { return newErr(KindTooLarge, code, msg) }
 func InsufficientStorage(msg string) *Error {
 	return newErr(KindInsufficientStorage, "insufficient_storage", msg)
 }
