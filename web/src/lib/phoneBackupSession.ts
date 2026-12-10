@@ -10,6 +10,7 @@ import { overview, refreshOverview } from "./overview";
 import { folderProposal, localProposal, prepareUpload, propose, savePrefs, sendMissing, totals, type PhoneUpload, type Proposal } from "./phoneBackup";
 import { DEFAULT_PREFS, SECTIONS, type BackupPrefs, type PhoneEntry, type PhotoLayout, type Placed, type SectionId } from "./phoneSections";
 import { onIdentityChange, session } from "./session";
+import { clearLastRun, lastRun, loadLastRun, saveLastRun, type LastRun } from "./lastRun";
 import { followJob, type FileSource, type Item } from "./uploader";
 import { closePhoneFiles, phoneSourceFactory, type UsbPhone } from "./usbPhones";
 
@@ -494,4 +495,82 @@ if (typeof window !== "undefined") {
     () => phase.value === "sending",
     (sending) => (sending ? window.addEventListener("beforeunload", holdPage) : window.removeEventListener("beforeunload", holdPage)),
   );
+}
+
+// --- the last copy, for the dashboard after an error or a reload -------------
+
+if (typeof window !== "undefined") {
+  watch(() => session.user?.id ?? "", (id) => loadLastRun(id), { immediate: true });
+}
+
+/** Why the copy stopped, in words for the card. */
+function stopReason(): string | undefined {
+  const failed = items.value.find((i) => i.state === "error" && i.message);
+  const msg = failed?.message || error.value;
+  if (!msg) return undefined;
+  if (/non è più collegato|disconnect|transfer|USB/i.test(msg)) return "Il telefono si è scollegato durante la copia.";
+  return msg;
+}
+
+function snapshot(outcome: LastRun["outcome"], reason?: string): LastRun | null {
+  const dev = device.value;
+  if (!dev) return null;
+  const p = progress.value;
+  const prev = lastRun.value;
+  const now = new Date().toISOString();
+  const same = prev?.deviceId === dev.id && prev.destination === destination.value;
+  return {
+    deviceId: dev.id,
+    deviceName: dev.name,
+    destination: destination.value,
+    uploadId: phoneUpload?.uploader.upload?.id ?? (same ? prev.uploadId : undefined),
+    startedAt: same && prev.outcome === "running" ? prev.startedAt : now,
+    updatedAt: now,
+    files: p.files,
+    bytes: p.total,
+    doneFiles: p.done,
+    sentBytes: p.sent,
+    errors: counts.value.error,
+    current: items.value.filter((i) => i.state === "sending").slice(0, 3).map((i) => i.path),
+    outcome,
+    reason,
+  };
+}
+
+function record(outcome: LastRun["outcome"], reason?: string) {
+  const r = snapshot(outcome, reason);
+  if (r) saveLastRun(r);
+}
+
+let lastSaved = 0;
+// While copying: saved every few seconds, so a reload or a crash leaves a recent one.
+watch(progress, () => {
+  if (phase.value !== "sending") return;
+  const t = Date.now();
+  if (t - lastSaved < 3000) return;
+  lastSaved = t;
+  record("running");
+});
+
+watch(phase, (now, before) => {
+  if (now === "sending") {
+    lastSaved = Date.now();
+    record("running");
+  } else if (now === "review") {
+    record(canceled ? "stopped" : "interrupted", canceled ? "Interrotto da te." : stopReason());
+  } else if (now === "backing-up" || now === "finished") {
+    clearLastRun();
+  } else if (now === "choose" && before === "sending") {
+    // Stopped before any file arrived, or the copy could not start.
+    const reason = stopReason();
+    if (reason && !canceled) record("interrupted", reason);
+    else clearLastRun();
+  }
+});
+
+if (typeof window !== "undefined") {
+  // The page is going away mid-copy: keep the latest numbers (loadLastRun marks it interrupted).
+  window.addEventListener("pagehide", () => {
+    if (phase.value === "sending") record("running");
+  });
 }

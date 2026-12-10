@@ -5,7 +5,7 @@ import { bytes, relativeDay } from "../lib/format";
 import { live, linkPhone } from "../lib/live";
 import { overview } from "../lib/overview";
 import { localProposal, proposalSummary, savedSections } from "../lib/phoneBackup";
-import { backup } from "../lib/phoneBackupSession";
+import { backToChoices, backup } from "../lib/phoneBackupSession";
 import { keepProposals, proposals, refreshProposal } from "../lib/phoneProposals";
 import { DEFAULT_PREFS } from "../lib/phoneSections";
 import { scanPhone, usb, usbPhoneBySerial, type UsbPhone } from "../lib/usbPhones";
@@ -119,7 +119,25 @@ async function link(d: LiveDevice) {
   }
 }
 
-defineExpose({ startFirst });
+/**
+ * Opens the backup of the phone of a device, after a copy that stopped: false
+ * when that phone is not on this computer's USB (or not read yet). A stopped
+ * copy still on screen goes back to the choices, so it starts over from a fresh
+ * comparison: what already arrived is not sent again.
+ */
+function resume(deviceId: string): boolean {
+  for (const d of phones.value) {
+    const u = usbFor(d);
+    const dev = deviceFor(d);
+    if (dev?.id !== deviceId || !u?.scan) continue;
+    if (backup.phase.value === "review" && backup.target.value?.device.id === deviceId) backToChoices();
+    openSmartBackup(dev, u, d.serial);
+    return true;
+  }
+  return false;
+}
+
+defineExpose({ startFirst, resume });
 
 // A phone that stays «waiting for permission» with no prompt on screen is
 // usually a USB debugging session left hanging (the page was reloaded during a

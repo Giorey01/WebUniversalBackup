@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, useTemplateRef } from "vue";
+import { computed, onMounted, shallowRef, useTemplateRef } from "vue";
 import { useRouter } from "vue-router";
 import { errorText } from "../api/client";
 import { useJobs } from "../lib/jobs";
@@ -19,6 +19,8 @@ import StorageBreakdown from "../components/StorageBreakdown.vue";
 import PathLine from "../components/PathLine.vue";
 import { cloud, providerInfo, providerLabel, refreshCloud } from "../lib/cloud";
 import Icon from "../components/Icon.vue";
+import InterruptedRunCard from "../components/InterruptedRunCard.vue";
+import { clearLastRun, lastRun } from "../lib/lastRun";
 
 const { jobs, active, speed, cancel, error } = useJobs({ limit: 10 });
 const last = computed(() => jobs.value.find((j) => !activeStatuses.includes(j.status)) ?? null);
@@ -28,6 +30,22 @@ const last = computed(() => jobs.value.find((j) => !activeStatuses.includes(j.st
 const shown = computed<JobLike | null>(() => active.value ?? phoneRun.value);
 const shownFiles = computed(() => (active.value ? undefined : phoneFiles.value));
 const onCancel = (j: JobLike) => cancelRun(j, cancel);
+
+// A phone copy that stopped (error, cable, reload): how far it got, until it is
+// resumed or dismissed. Hidden while that copy runs again.
+const stopped = computed(() => (lastRun.value && lastRun.value.outcome !== "running" && !phoneRun.value ? lastRun.value : null));
+const resumeHint = shallowRef("");
+function resume() {
+  const r = stopped.value;
+  if (!r) return;
+  resumeHint.value = livePhones.value?.resume(r.deviceId)
+    ? ""
+    : `Collega ${r.deviceName} con il cavo a questo computer e sbloccalo: quando compare in «Connessi ora», premi di nuovo Riprendi.`;
+}
+function dismiss() {
+  resumeHint.value = "";
+  clearLastRun();
+}
 const themeLabel = themes.find((t) => t.id === savedTheme())?.label ?? "Tema";
 const dialog = useTemplateRef<InstanceType<typeof DeviceDialog>>("dialog");
 const eraseDialog = useTemplateRef<InstanceType<typeof EraseDeviceDialog>>("eraseDialog");
@@ -78,6 +96,7 @@ const deviceCount = computed(() => {
   <div class="stack">
     <p v-if="error" class="error">{{ error }}</p>
     <ActiveJobCard :job="shown" :files="shownFiles" :last="last" :speed="active ? speed : phoneSpeed" @cancel="onCancel" />
+    <InterruptedRunCard v-if="stopped" :run="stopped" :hint="resumeHint" @resume="resume" @dismiss="dismiss" />
 
     <LivePhones ref="livePhones" @connect="connect?.open()" />
 

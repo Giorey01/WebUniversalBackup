@@ -10,6 +10,7 @@ import { usb, type UsbPhone } from "../lib/usbPhones";
 import type { Device } from "../api/client";
 import type { PhoneEntry, Placed } from "../lib/phoneSections";
 import type { FileSource } from "../lib/uploader";
+import { lastRun } from "../lib/lastRun";
 import LivePhones from "./LivePhones.vue";
 import PhoneBackupDialog from "./PhoneBackupDialog.vue";
 
@@ -218,11 +219,17 @@ describe("smart phone backup UI", () => {
     expect(w.text()).toContain("1 con errore.");
     expect(w.text()).toContain("lettura interrotta");
     expect([...fake.uploads.values()][0].status).toBe("open"); // not committed yet
+    // The dashboard keeps how far it got and why, even after a reload.
+    expect(lastRun.value).toMatchObject({
+      deviceId: "dev1", outcome: "interrupted", reason: "lettura interrotta", files: 2, doneFiles: 1, errors: 1,
+      uploadId: [...fake.uploads.values()][0].id,
+    });
 
     // User chooses to save what arrived
     await w.findAll("button").find((b) => b.text() === "Salva i file arrivati")!.trigger("click");
     await settle();
     expect([...fake.uploads.values()][0].status).toBe("committed");
+    expect(lastRun.value).toBeNull(); // saved: nothing left to resume
 
     w.unmount();
   });
