@@ -118,6 +118,7 @@ const onFilesDeleted = () => {
       <p>Sfoglia le cartelle dei tuoi backup, guarda foto e video, cerca, scarica o elimina. Il telefono non viene mai toccato.</p>
     </div>
     <div class="page-actions">
+      <RouterLink :to="{ path: '/cloud', query: { collega: '' } }" class="button outline"><Icon name="cloud" :size="20" />Aggiungi dal cloud</RouterLink>
       <RouterLink to="/carica" class="button"><Icon name="upload" :size="20" />Nuovo backup</RouterLink>
     </div>
   </header>

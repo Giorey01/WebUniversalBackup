@@ -167,7 +167,8 @@ func serve() error {
 		log.Info("rclone not found: cloud backups are off", "bin", cfg.RcloneBin)
 	}
 	clouds := service.NewClouds(service.CloudsDeps{Store: st, Devices: st, Vault: v, Rclone: rc, Jobs: jm,
-		Library: library, TmpDir: filepath.Join(cfg.DataDir, "rclone"), Log: log})
+		Library: library, TmpDir: filepath.Join(cfg.DataDir, "rclone"), Log: log,
+		Settings: st, PublicURL: cfg.Origin()})
 
 	// Job kinds.
 	jm.Register("diagnostics", jobs.Diagnostics{ResticBin: cfg.ResticBin, DataDir: cfg.DataDir})

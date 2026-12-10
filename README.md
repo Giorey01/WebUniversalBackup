@@ -189,12 +189,25 @@ Il server **non cancella mai niente**, né sul cloud né nell'archivio.
   che arriva sui dispositivi Apple. Sull'iPhone devono essere attivo *Accedi ai
   dati di iCloud sul web* e disattivata la *Protezione avanzata dei dati*. Apple
   chiede di ripetere l'accesso ogni qualche settimana.
-- **Google Drive, OneDrive, Dropbox**: il server non ha un browser, quindi la
-  pagina mostra un comando `rclone authorize …` da lanciare su un computer con
-  rclone installato; si incolla il risultato. Google sta ritirando l'accesso
-  condiviso di rclone nel 2026: per un collegamento duraturo crea un tuo client ID.
+- **Google Drive, OneDrive, Dropbox**: se l'admin ha registrato l'app del servizio
+  (vedi sotto), basta *Accedi con Google* (o Microsoft, Dropbox): si accede nella
+  pagina del servizio, si consente la sola lettura e si torna all'app già
+  collegati. Senza app, la pagina mostra un comando `rclone authorize …` da
+  lanciare su un computer con rclone installato e si incolla il risultato.
 - **Google Foto**: non disponibile, perché Google non permette più alle app di
   scaricare la libreria. Usa Google Takeout e carica l'archivio da *Carica*.
+
+**Accesso dal browser (admin).** In *Impostazioni › Accesso ai cloud dal
+browser* l'admin inserisce client ID e secret di un'app registrata su Google
+Cloud Console, Microsoft Entra e Dropbox App Console (la pagina ha la guida
+passo passo) e registra lì l'URI di reindirizzamento
+`<WUB_PUBLIC_URL>/v1/cloud/oauth/callback`. Google e Dropbox lo vogliono https
+(o `localhost`); l'indirizzo deve solo essere raggiungibile dal browser, non da
+internet. L'app Google va messa *In produzione*: senza verifica Google mostra un
+avviso («app non verificata», si prosegue da *Avanzate*) e accetta fino a 100
+utenti, mentre in *Test* l'accesso scade dopo 7 giorni. L'accesso chiesto è in
+sola lettura. Il ritorno dal servizio è valido solo nello stesso browser in cui
+si è iniziato il collegamento ed entro 15 minuti.
 
 Le credenziali restano sul server cifrate con la master key; la password Apple
 serve solo al collegamento. *Backup ora* avvia la copia (lavoro `cloud_backup`);

@@ -71,3 +71,35 @@ describe("connect a cloud account", () => {
     w.unmount();
   });
 });
+
+describe("sign in to a cloud from the browser", () => {
+  const google = { id: "google_drive", label: "Google Drive", oauth: true, browser_login: true, fields: [] };
+
+  it("sends the browser to the service instead of asking for a token", async () => {
+    ensureDialogPolyfill();
+    setUser(user("cloud2"));
+    fake.on("GET", "/v1/cloud", () => ({ status: 200, body: { available: true, unavailable_reason: "", providers: [google], accounts: [] } }));
+    fake.on("POST", "/v1/cloud/accounts", () => ({
+      status: 201,
+      body: {
+        account: { ...account("connecting"), provider: "google_drive" },
+        question: { name: "config_token", help: 'rclone authorize "drive"', type: "string", default: "", examples: [], password: false, required: true, exclusive: false },
+        login_url: "https://accounts.google.com/o/oauth2/v2/auth?state=s1",
+      },
+    }));
+    await refreshCloud();
+    const w = mount(ConnectCloudDialog, { attachTo: document.body });
+    w.vm.open("google_drive");
+    await settle();
+    expect(w.text()).toContain("sola lettura");
+    await w.find("form").trigger("submit");
+    await settle();
+    const a = w.find("a.button");
+    expect(a.attributes("href")).toBe("https://accounts.google.com/o/oauth2/v2/auth?state=s1");
+    expect(a.text()).toContain("Accedi con Google Drive");
+    expect(w.find("textarea").exists()).toBe(false);
+    await w.findAll("button").find((b) => b.text().includes("rclone authorize"))!.trigger("click");
+    expect(w.find("textarea").exists()).toBe(true); // a token can still be pasted
+    w.unmount();
+  });
+});

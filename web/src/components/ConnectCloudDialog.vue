@@ -17,6 +17,9 @@ const account = shallowRef<CloudAccount | null>(null);
 const question = shallowRef<CloudQuestion | null>(null);
 const answer = shallowRef("");
 const stepError = shallowRef("");
+/** Where to sign in from this browser, when the admin set up the service's app. */
+const loginUrl = shallowRef("");
+const pasteInstead = shallowRef(false);
 const error = shallowRef("");
 const busy = shallowRef(false);
 
@@ -67,6 +70,8 @@ function open(providerId?: string) {
   answer.value = "";
   stepError.value = "";
   error.value = "";
+  loginUrl.value = "";
+  pasteInstead.value = false;
   dialog.value?.showModal();
 }
 
@@ -80,8 +85,9 @@ function setField(key: string, value: string) {
   fields.value = { ...fields.value, [key]: value };
 }
 
-function showStep(res: { account: CloudAccount; question?: CloudQuestion; error?: string }) {
+function showStep(res: { account: CloudAccount; question?: CloudQuestion; error?: string; login_url?: string }) {
   account.value = res.account;
+  loginUrl.value = res.login_url ?? "";
   stepError.value = res.error ?? "";
   // An error without a new question: the same question again.
   if (res.error && !res.question && res.account.status !== "ready") return;
@@ -160,6 +166,15 @@ defineExpose({ open });
         </ul>
         <p>Usa la password normale dell'Apple ID. Dopo ti arriverà un codice di verifica sui tuoi dispositivi Apple.</p>
       </div>
+      <div v-else-if="provider.browser_login" class="note body-sm">
+        <p>
+          Dopo «Collega» si apre la pagina di accesso di {{ providerLabel(provider.id) }}: entra con il tuo account e consenti
+          l'accesso in <b>sola lettura</b>. Poi torni qui da solo.
+        </p>
+        <p v-if="provider.id === 'google_drive'" class="muted">
+          Google può avvisare che l'app «non è verificata»: è l'app di questo server. Scegli «Avanzate» e poi «Vai a …» per continuare.
+        </p>
+      </div>
       <div v-else-if="provider.oauth" class="note body-sm">
         <p>
           {{ providerLabel(provider.id) }} chiede l'accesso tramite il browser. Ti servirà un computer con
@@ -197,6 +212,11 @@ defineExpose({ open });
       <template v-if="question.name === 'config_2fa'">
         <p class="body-sm">Apple ha inviato un <b>codice di verifica a 6 cifre</b> ai tuoi dispositivi (iPhone, iPad, Mac). Scrivilo qui.</p>
       </template>
+      <div v-else-if="question.name === 'config_token' && loginUrl && !pasteInstead" class="login">
+        <p class="body-sm">Accedi con il tuo account e consenti l'accesso in sola lettura: poi tornerai su questa app.</p>
+        <a class="button" :href="loginUrl"><Icon name="cloud" :size="18" />Accedi con {{ providerLabel(account?.provider ?? "") }}</a>
+        <button type="button" class="link body-sm" @click="pasteInstead = true">Ho già un token di rclone authorize</button>
+      </div>
       <template v-else-if="question.name === 'config_token' && authorize">
         <ol class="body-sm steps">
           <li>Su un computer con un browser installa <a href="https://rclone.org/downloads/" target="_blank" rel="noopener">rclone</a> (stessa versione del server, se puoi).</li>
@@ -219,7 +239,10 @@ defineExpose({ open });
 
       <p v-if="stepError" class="error body-sm">{{ stepErrorText }}</p>
 
-      <div v-if="isBool" class="row">
+      <div v-if="question.name === 'config_token' && loginUrl && !pasteInstead" class="row">
+        <button type="button" class="outline" @click="close">Annulla</button>
+      </div>
+      <div v-else-if="isBool" class="row">
         <button type="button" :disabled="busy" @click="send('true')">Sì</button>
         <button type="button" class="secondary" :disabled="busy" @click="send('false')">No</button>
       </div>
@@ -287,4 +310,5 @@ textarea { width: 100%; box-sizing: border-box; font-family: var(--font-mono, mo
 .done { display: grid; grid-template-columns: auto 1fr; gap: var(--gap-md); align-items: start; }
 .done .row { grid-column: 1 / -1; }
 .done p { margin: 2px 0 0; }
+.login { display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap-sm); }
 </style>

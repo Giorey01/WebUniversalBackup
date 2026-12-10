@@ -142,6 +142,12 @@ type CloudService interface {
 	SetFolder(ctx context.Context, p domain.Principal, id, folder string) (domain.CloudAccount, error)
 	Delete(ctx context.Context, p domain.Principal, id string) error
 	Backup(ctx context.Context, p domain.Principal, id string) (domain.Job, error)
+	// Signing in from the browser (OAuth).
+	BrowserLogin(ctx context.Context) map[string]bool
+	FinishOAuth(ctx context.Context, state, nonce, code, denied string) (domain.CloudAccount, error)
+	RedirectURI() string
+	OAuthApps(ctx context.Context) []service.OAuthApp
+	SetOAuthApp(ctx context.Context, provider, clientID, secret string) (service.OAuthApp, error)
 }
 
 // HealthChecker reports whether the database answers.

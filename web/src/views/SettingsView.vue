@@ -5,6 +5,7 @@ import { session } from "../lib/session";
 import { overview } from "../lib/overview";
 import { bytes } from "../lib/format";
 import Icon from "../components/Icon.vue";
+import CloudAppsPanel from "../components/CloudAppsPanel.vue";
 
 const theme = shallowRef(savedTheme());
 const active = computed(() => themes.find((t) => t.id === theme.value)!);
@@ -101,6 +102,8 @@ const disk = computed(() => {
       <div class="bar"><span :style="{ width: disk.pct + '%' }" /></div>
       <p class="body-sm">{{ disk.pct }}% occupato · {{ bytes(disk.total - disk.used) }} liberi</p>
     </section>
+
+    <CloudAppsPanel v-if="session.user?.is_admin" />
 
     <section class="panel">
       <div class="panel-head"><div><h2>Account</h2><p>{{ session.user?.email }}</p></div></div>

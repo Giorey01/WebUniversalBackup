@@ -734,6 +734,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cloud/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where Google, Microsoft or Dropbox send the browser back after signing in
+         * @description Not called by clients: the service redirects the browser here from the
+         *     `login_url` of a connection step. The single-use `state` and the
+         *     `wub_oauth` cookie set with that step (the browser that started)
+         *     identify the account; the code is traded for a token given to rclone.
+         *     Always answers 303 to `/cloud?collegato=<account id>`, with
+         *     `errore=<error code>` when the account could not be connected.
+         */
+        get: operations["cloudOAuthCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/cloud-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The OAuth apps that let accounts sign in from the browser (admin)
+         * @description For Google Drive, OneDrive and Dropbox, whether the admin entered the
+         *     client ID and secret of an app registered with the service, and the
+         *     `redirect_uri` to register there. Secrets are never returned.
+         */
+        get: operations["listCloudApps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/cloud-apps/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or remove a service's OAuth app (admin)
+         * @description An empty `client_id` removes the app (accounts then connect with
+         *     `rclone authorize` again); an empty `client_secret` keeps the saved
+         *     one when the client ID does not change. Accounts already connected keep
+         *     working with the app they signed in with.
+         */
+        put: operations["setCloudApp"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/storage": {
         parameters: {
             query?: never;
@@ -1470,6 +1540,8 @@ export interface components {
             label: string;
             /** @description The last question asks for a token made by `rclone authorize`. */
             oauth: boolean;
+            /** @description The admin set up the service's app: the token question comes with a `login_url`. */
+            browser_login: boolean;
             fields: {
                 name: string;
                 label: string;
@@ -1488,10 +1560,24 @@ export interface components {
             /** Format: date-time */
             last_backup_at?: string;
         };
+        CloudApp: {
+            provider: string;
+            label: string;
+            client_id: string;
+            configured: boolean;
+            /** @description Where the app is registered with the service. */
+            console_url: string;
+        };
         CloudStep: {
             account: components["schemas"]["CloudAccount"];
             /** @description rclone did not accept the last answer. Without `question`, ask the last question again. */
             error?: string;
+            /**
+             * @description With the token question, when the service signs in from the browser:
+             *     send the browser (top level, same tab) there instead of asking for a
+             *     token. The response also sets the `wub_oauth` cookie the callback needs.
+             */
+            login_url?: string;
             /** @description Absent when the account is connected. */
             question?: {
                 /** @description rclone's option name, e.g. config_2fa or config_token. */
@@ -2975,6 +3061,88 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    cloudOAuthCallback: {
+        parameters: {
+            query?: {
+                state?: string;
+                code?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Back to the cloud page */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listCloudApps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The apps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        redirect_uri: string;
+                        apps: components["schemas"]["CloudApp"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Error"];
+        };
+    };
+    setCloudApp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: "google_drive" | "onedrive" | "dropbox";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    client_id: string;
+                    client_secret?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The app */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudApp"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
             503: components["responses"]["Error"];
         };
     };

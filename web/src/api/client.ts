@@ -27,6 +27,7 @@ export type CloudQuestion = NonNullable<CloudStep["question"]>;
 export type LibraryFileInfo = components["schemas"]["LibraryFileInfo"];
 export type Gallery = components["schemas"]["Gallery"];
 export type GalleryMonth = Gallery["months"][number];
+export type CloudApp = components["schemas"]["CloudApp"];
 
 // The browser sends the session cookie; the server checks the Origin header.
 export const api = createClient<paths>({ baseUrl: "", credentials: "same-origin" });

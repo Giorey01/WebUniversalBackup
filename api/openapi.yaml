@@ -1087,6 +1087,85 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/cloud/oauth/callback:
+    get:
+      operationId: cloudOAuthCallback
+      summary: Where Google, Microsoft or Dropbox send the browser back after signing in
+      description: |
+        Not called by clients: the service redirects the browser here from the
+        `login_url` of a connection step. The single-use `state` and the
+        `wub_oauth` cookie set with that step (the browser that started)
+        identify the account; the code is traded for a token given to rclone.
+        Always answers 303 to `/cloud?collegato=<account id>`, with
+        `errore=<error code>` when the account could not be connected.
+      security: []
+      parameters:
+        - { name: state, in: query, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        "303":
+          description: Back to the cloud page
+          headers:
+            Location: { schema: { type: string } }
+
+  /v1/settings/cloud-apps:
+    get:
+      operationId: listCloudApps
+      summary: The OAuth apps that let accounts sign in from the browser (admin)
+      description: |
+        For Google Drive, OneDrive and Dropbox, whether the admin entered the
+        client ID and secret of an app registered with the service, and the
+        `redirect_uri` to register there. Secrets are never returned.
+      responses:
+        "200":
+          description: The apps
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [redirect_uri, apps]
+                properties:
+                  redirect_uri: { type: string }
+                  apps:
+                    type: array
+                    items: { $ref: "#/components/schemas/CloudApp" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/settings/cloud-apps/{provider}:
+    put:
+      operationId: setCloudApp
+      summary: Set or remove a service's OAuth app (admin)
+      description: |
+        An empty `client_id` removes the app (accounts then connect with
+        `rclone authorize` again); an empty `client_secret` keeps the saved
+        one when the client ID does not change. Accounts already connected keep
+        working with the app they signed in with.
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [google_drive, onedrive, dropbox] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id]
+              properties:
+                client_id: { type: string }
+                client_secret: { type: string }
+      responses:
+        "200":
+          description: The app
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CloudApp" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/storage:
     get:
       operationId: getStorage
@@ -2112,11 +2191,12 @@ components:
 
     CloudProvider:
       type: object
-      required: [id, label, fields, oauth]
+      required: [id, label, fields, oauth, browser_login]
       properties:
         id: { type: string }
         label: { type: string }
         oauth: { type: boolean, description: The last question asks for a token made by `rclone authorize`. }
+        browser_login: { type: boolean, description: "The admin set up the service's app: the token question comes with a `login_url`." }
         fields:
           type: array
           items:
@@ -2139,12 +2219,28 @@ components:
         created_at: { type: string, format: date-time }
         last_backup_at: { type: string, format: date-time }
 
+    CloudApp:
+      type: object
+      required: [provider, label, client_id, configured, console_url]
+      properties:
+        provider: { type: string }
+        label: { type: string }
+        client_id: { type: string }
+        configured: { type: boolean }
+        console_url: { type: string, description: Where the app is registered with the service. }
+
     CloudStep:
       type: object
       required: [account]
       properties:
         account: { $ref: "#/components/schemas/CloudAccount" }
         error: { type: string, description: "rclone did not accept the last answer. Without `question`, ask the last question again." }
+        login_url:
+          type: string
+          description: |
+            With the token question, when the service signs in from the browser:
+            send the browser (top level, same tab) there instead of asking for a
+            token. The response also sets the `wub_oauth` cookie the callback needs.
         question:
           type: object
           description: Absent when the account is connected.

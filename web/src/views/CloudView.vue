@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef, useTemplateRef } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { api, unwrap, errorText, type CloudAccount } from "../api/client";
 import { cloud, providerInfo, providerLabel, refreshCloud } from "../lib/cloud";
 import { relativeDay } from "../lib/format";
@@ -14,6 +14,19 @@ import Icon from "../components/Icon.vue";
 // Drive, Google Drive, OneDrive, Dropbox) into the archive. Copies only add:
 // nothing is ever deleted, on the cloud or on the server.
 const route = useRoute();
+const router = useRouter();
+/** What happened when a service sent the browser back after signing in. */
+const signIn = shallowRef<{ ok: boolean; text: string } | null>(null);
+const signInErrors: Record<string, string> = {
+  oauth_denied: "Non hai consentito l'accesso: l'account non è stato collegato.",
+  oauth_expired: "L'accesso è scaduto o è già stato usato: ricomincia il collegamento.",
+  oauth_other_browser: "Per sicurezza l'accesso va completato nello stesso browser in cui hai iniziato il collegamento.",
+  oauth_bad_app: "Il servizio ha rifiutato le credenziali dell'app del server: l'amministratore deve controllarle in Impostazioni.",
+  oauth_no_refresh: "Il servizio non ha concesso un accesso duraturo: togli l'app dalle autorizzazioni del tuo account e riprova.",
+  oauth_not_configured: "L'accesso dal browser non è più configurato per questo servizio.",
+  oauth_incomplete: "Il collegamento non si è concluso: riprova.",
+  oauth_unreachable: "Il server non è riuscito a contattare il servizio: riprova tra poco.",
+};
 const connect = useTemplateRef<InstanceType<typeof ConnectCloudDialog>>("connect");
 const error = shallowRef("");
 const busy = shallowRef<string | null>(null);
@@ -32,8 +45,27 @@ const lastJobs = computed(() => {
   return m;
 });
 
+async function afterSignIn() {
+  const id = route.query.collegato;
+  const err = route.query.errore;
+  if (typeof id !== "string" && typeof err !== "string") return;
+  void router.replace({ query: {} });
+  const acct = cloud.accounts.find((a) => a.id === id);
+  if (typeof err === "string") {
+    signIn.value = { ok: false, text: signInErrors[err] ?? "Il collegamento non è riuscito: riprova." };
+    if (acct && acct.status !== "ready") {
+      // Half connected: forget it, the next try starts clean.
+      await unwrap(api.DELETE("/v1/cloud/accounts/{id}", { params: { path: { id: acct.id } } })).catch(() => {});
+      await refreshCloud();
+    }
+  } else if (acct) {
+    signIn.value = { ok: true, text: `${acct.name} è collegato. Premi «Backup ora» per copiare i file nell'archivio.` };
+  }
+}
+
 onMounted(async () => {
   await refreshCloud();
+  await afterSignIn();
   const wanted = route.query.collega;
   if (typeof wanted === "string" && cloud.available) connect.value?.open(wanted);
 });
@@ -85,6 +117,7 @@ function disconnect(a: CloudAccount) {
   </header>
 
   <div class="stack">
+    <p v-if="signIn" :class="signIn.ok ? 'panel ok-note' : 'error'" role="status">{{ signIn.text }}</p>
     <p v-if="cloud.error || error" class="error">{{ cloud.error || error }}</p>
     <div v-if="cloud.loaded && !cloud.available && !cloud.error" class="panel body-sm" role="alert">
       <p class="warn">I backup dal cloud non sono disponibili su questo server: {{ cloud.reason || "rclone non è installato." }}</p>
@@ -143,6 +176,7 @@ function disconnect(a: CloudAccount) {
 </template>
 
 <style scoped>
+.ok-note { border-left: 4px solid var(--primary); }
 .page-actions .button { white-space: nowrap; }
 .acct-grid { display: grid; gap: var(--gap-md); grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
 .acct { display: flex; flex-direction: column; gap: var(--gap-sm); }

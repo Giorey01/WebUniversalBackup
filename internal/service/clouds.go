@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/giorey01/webuniversalbackup/internal/domain"
@@ -96,6 +98,13 @@ type Clouds struct {
 	log       *slog.Logger
 	locks     keyedMutex // one rclone call per account: each may rewrite the config
 	providers []CloudProvider
+
+	settings  AppSettings
+	publicURL string // scheme://host the browser uses, for OAuth redirects
+	http      *http.Client
+	oauthEnds map[string]OAuthEndpoint
+	oauthMu   sync.Mutex
+	pending   map[string]oauthPending // by state
 }
 
 type CloudsDeps struct {
@@ -109,13 +118,28 @@ type CloudsDeps struct {
 	Log     *slog.Logger
 	// Providers replaces CloudProviders (tests).
 	Providers []CloudProvider
+	// Settings keeps the OAuth apps; PublicURL is the server's address as the
+	// browser sees it (WUB_PUBLIC_URL).
+	Settings  AppSettings
+	PublicURL string
+	// HTTPClient and OAuthEndpoints replace the defaults (tests).
+	HTTPClient     *http.Client
+	OAuthEndpoints map[string]OAuthEndpoint
 }
 
 func NewClouds(d CloudsDeps) *Clouds {
 	c := &Clouds{store: d.Store, devices: d.Devices, vault: d.Vault, rclone: d.Rclone, jobs: d.Jobs,
-		library: d.Library, tmpDir: d.TmpDir, log: d.Log, providers: d.Providers}
+		library: d.Library, tmpDir: d.TmpDir, log: d.Log, providers: d.Providers,
+		settings: d.Settings, publicURL: strings.TrimRight(d.PublicURL, "/"), http: d.HTTPClient, oauthEnds: d.OAuthEndpoints,
+		pending: map[string]oauthPending{}}
 	if c.providers == nil {
 		c.providers = CloudProviders
+	}
+	if c.http == nil {
+		c.http = &http.Client{Timeout: 30 * time.Second}
+	}
+	if c.oauthEnds == nil {
+		c.oauthEnds = OAuthEndpoints
 	}
 	return c
 }
@@ -141,6 +165,9 @@ type CloudStep struct {
 	// Error is rclone's complaint about the last answer. With no Question, the
 	// last question is asked again.
 	Error string
+	// LoginURL, for the token question when the service's app is set up, signs
+	// in from the browser; LoginNonce goes in the browser's cookie.
+	LoginURL, LoginNonce string
 }
 
 // CloudStartInput connects a new account.
@@ -236,6 +263,12 @@ func (c *Clouds) Start(ctx context.Context, p domain.Principal, in CloudStartInp
 	for k, v := range prov.Params {
 		params[k] = v
 	}
+	if app, ok := c.oauthApp(ctx, prov.ID); ok { // the token must come from the same app
+		params["client_id"], params["client_secret"] = app.ClientID, app.ClientSecret
+		for k, v := range c.oauthEnds[prov.ID].Rclone {
+			params[k] = v
+		}
+	}
 	for _, f := range prov.Fields {
 		v := in.Fields[f.Name]
 		if strings.TrimSpace(v) == "" {
@@ -279,11 +312,22 @@ func (c *Clouds) Start(ctx context.Context, p domain.Principal, in CloudStartInp
 		return domain.CloudAccount{}, CloudStep{}, connectError(err)
 	}
 	acct, err = c.store.GetCloudAccount(ctx, p.User.ID, acct.ID)
+	if err == nil {
+		c.withLogin(ctx, p.User.ID, acct, &step)
+	}
 	return acct, step, err
 }
 
 // Answer answers rclone's pending question and returns the next one, if any.
 func (c *Clouds) Answer(ctx context.Context, p domain.Principal, id, answer string) (domain.CloudAccount, CloudStep, error) {
+	acct, step, err := c.answerAs(ctx, p.User.ID, id, answer)
+	if err == nil {
+		c.withLogin(ctx, p.User.ID, acct, &step)
+	}
+	return acct, step, err
+}
+
+func (c *Clouds) answerAs(ctx context.Context, userID, id, answer string) (domain.CloudAccount, CloudStep, error) {
 	if err := c.unavailable(); err != nil {
 		return domain.CloudAccount{}, CloudStep{}, err
 	}
@@ -291,7 +335,7 @@ func (c *Clouds) Answer(ctx context.Context, p domain.Principal, id, answer stri
 		return domain.CloudAccount{}, CloudStep{}, domain.Invalid("invalid_answer", "The answer is too long.")
 	}
 	var step CloudStep
-	err := c.withConfig(ctx, p.User.ID, id, func(path, state string) (string, string, error) {
+	err := c.withConfig(ctx, userID, id, func(path, state string) (string, string, error) {
 		if state == "" {
 			return "", domain.CloudReady, domain.Conflict("not_connecting", "This account is already connected.")
 		}
@@ -309,7 +353,7 @@ func (c *Clouds) Answer(ctx context.Context, p domain.Principal, id, answer stri
 	if err != nil {
 		return domain.CloudAccount{}, CloudStep{}, connectError(err)
 	}
-	acct, err := c.store.GetCloudAccount(ctx, p.User.ID, id)
+	acct, err := c.store.GetCloudAccount(ctx, userID, id)
 	return acct, step, err
 }
 
