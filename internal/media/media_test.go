@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestSniff(t *testing.T) {
@@ -216,5 +217,29 @@ func TestISO6709(t *testing.T) {
 	lat, lon, ok := iso6709("+45.4642+009.1900+120.000/")
 	if !ok || lat != 45.4642 || lon != 9.19 {
 		t.Fatalf("%v %v %v", lat, lon, ok)
+	}
+}
+
+func TestDateFromName(t *testing.T) {
+	now := time.Date(2026, 12, 10, 0, 0, 0, 0, time.Local)
+	for name, want := range map[string]string{
+		"IMG_20240512_101010.jpg":               "2024-05-12 10:10:10",
+		"IMG-20231014-WA0002.jpg":               "2023-10-14 00:00:00",
+		"PXL_20240101_123456789.jpg":            "2024-01-01 12:34:56",
+		"Screenshot_2024-05-12-10-10-10.png":    "2024-05-12 10:10:10",
+		"Screenshot_20240512-101010_Chrome.png": "2024-05-12 10:10:10",
+		"VID-20230101-WA0001.mp4":               "2023-01-01 00:00:00",
+		"2019-07-04 18.30.00.jpg":               "2019-07-04 18:30:00",
+		"16509572910_91d5f9bba1_b.jpg":          "",
+		"IMG_20241345_000000.jpg":               "", // month 13
+		"IMG_20240230.jpg":                      "", // 30 February
+		"IMG_20300101.jpg":                      "", // future
+		"photo.jpg":                             "",
+		"1234520240512.jpg":                     "", // inside a longer number
+	} {
+		got, ok := DateFromName(name, now)
+		if s := got.Format("2006-01-02 15:04:05"); (want == "" && ok) || (want != "" && (!ok || s != want)) {
+			t.Errorf("%s: %v %s, want %q", name, ok, s, want)
+		}
 	}
 }

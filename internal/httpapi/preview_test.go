@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/jpeg"
 	"log/slog"
@@ -167,5 +168,82 @@ func TestPreviews(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(cache, userDirs[0].Name(), "*"))
 	if len(left) != 0 {
 		t.Fatalf("thumbnails left after erase: %v", left)
+	}
+}
+
+// withExifDate puts a DateTime (2020-05-06 07:08:09) in a JPEG.
+func withExifDate(jpg string) string {
+	tiff := []byte("II*\x00\x08\x00\x00\x00" + // header, IFD0 at 8
+		"\x01\x00" + // one entry
+		"\x32\x01\x02\x00\x14\x00\x00\x00\x1a\x00\x00\x00" + // DateTime, ASCII, 20 bytes at 26
+		"\x00\x00\x00\x00" + // no next IFD
+		"2020:05:06 07:08:09\x00")
+	seg := append([]byte("Exif\x00\x00"), tiff...)
+	n := len(seg) + 2
+	app1 := append([]byte{0xFF, 0xE1, byte(n >> 8), byte(n)}, seg...)
+	return jpg[:2] + string(app1) + jpg[2:]
+}
+
+func TestGallery(t *testing.T) {
+	e, _ := newPreviewEnv(t)
+	e.addUser("g@example.com", "giulia password 1", false)
+	e.addUser("x@example.com", "other password 1", false)
+	g := e.login("g@example.com", "giulia password 1")
+	x := e.login("x@example.com", "other password 1")
+	photo := tinyJPEG(t, 40, 20)
+	e.sendPlain(g, "Pixel", map[string]string{"Foto/old.jpg": withExifDate(photo), "Foto/new.jpg": photo, "note.txt": "no"}, false)
+	e.sendPlain(g, "iCloud", map[string]string{"IMG-20210203-WA0001.jpg": photo}, false)
+
+	type page struct {
+		Items []struct {
+			Device, Path string
+			Date         time.Time
+			DateSource   string `json:"date_source"`
+		}
+		Total  int
+		Months []struct {
+			Month         string
+			Count, Offset int
+		}
+		Reading int
+	}
+	read := func(path, token string) (int, page) {
+		st, _, b := e.get(path, token)
+		var p page
+		_ = json.Unmarshal(b, &p)
+		return st, p
+	}
+	var p page
+	for i := 0; ; i++ { // dates are read in the background
+		var st int
+		if st, p = read("/v1/gallery", g); st != 200 {
+			t.Fatalf("gallery: %d", st)
+		}
+		if p.Reading == 0 && p.Items[len(p.Items)-1].DateSource == "metadata" {
+			break
+		}
+		if i == 100 {
+			t.Fatalf("dates never read: %+v", p)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if p.Total != 3 || len(p.Items) != 3 || p.Items[1].Path != "IMG-20210203-WA0001.jpg" || p.Items[1].DateSource != "name" {
+		t.Fatalf("not every photo of both devices, and only photos: %+v", p)
+	}
+	last := p.Items[2]
+	if last.Path != "Foto/old.jpg" || last.Date.Year() != 2020 || p.Items[0].DateSource != "file" {
+		t.Fatalf("not ordered by the date taken: %+v", p.Items)
+	}
+	if m := p.Months[len(p.Months)-1]; m.Month != "2020-05" || m.Count != 1 || m.Offset != 2 || len(p.Months) != 3 {
+		t.Fatalf("months: %+v", p.Months)
+	}
+	if _, p := read("/v1/gallery?device=iCloud&limit=1", g); p.Total != 1 || p.Items[0].Device != "iCloud" {
+		t.Fatalf("one device: %+v", p)
+	}
+	if st, _ := read("/v1/gallery?device=Nope", g); st != 404 {
+		t.Fatalf("unknown device: %d", st)
+	}
+	if _, p := read("/v1/gallery", x); p.Total != 0 {
+		t.Fatalf("someone else's photos: %+v", p)
 	}
 }

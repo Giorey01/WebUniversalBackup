@@ -129,6 +129,7 @@ type PreviewService interface {
 	View(ctx context.Context, p domain.Principal, device, rel, version string) (service.ViewFile, error)
 	Open(ctx context.Context, p domain.Principal, device, rel, version string) (service.ViewFile, error)
 	Details(ctx context.Context, p domain.Principal, device, rel string) (service.FileDetails, error)
+	Gallery(ctx context.Context, p domain.Principal, device string, offset, limit int) (service.Gallery, error)
 }
 
 // CloudService connects cloud accounts and backs them up.

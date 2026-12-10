@@ -93,6 +93,10 @@ type LibraryFile struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	Versions  int // older copies kept under .wub/versions
+	// TakenAt is when a photo or video was taken, from its metadata; zero when
+	// unknown. TakenRead tells whether the metadata was read already.
+	TakenAt   time.Time
+	TakenRead bool
 }
 
 // LibraryVersion is an older copy of a library file, kept when it changed.

@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -266,6 +267,42 @@ func (v *Previews) LibraryChanged(userID, device string) {
 	go v.warm(userID, device, k)
 }
 
+// readTaken records when a photo or video was taken, from its metadata.
+func (v *Previews) readTaken(ctx context.Context, f domain.LibraryFile, abs string) bool {
+	select {
+	case v.sem <- struct{}{}:
+	case <-ctx.Done():
+		return false
+	}
+	pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	info, err := v.tools.Probe(pctx, abs)
+	cancel()
+	<-v.sem
+	if ctx.Err() != nil {
+		return false
+	}
+	var taken time.Time
+	if err == nil && info.Exif.TakenAt != nil {
+		taken = *info.Exif.TakenAt
+	}
+	if err := v.lib.store.SetLibraryTakenAt(ctx, f.UserID, f.Device, f.Path, f.SHA256, taken); err != nil {
+		return false
+	}
+	return !taken.IsZero()
+}
+
+// startWarm prepares a device unless that is under way already.
+func (v *Previews) startWarm(userID, device string) {
+	k := userID + "/" + device
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.warming[k] {
+		return
+	}
+	v.warming[k] = true
+	go v.warm(userID, device, k)
+}
+
 // LibraryRemoved drops the thumbnails of a removed device (or user).
 func (v *Previews) LibraryRemoved(userID, device string) {
 	if !idRe.MatchString(userID) {
@@ -302,7 +339,7 @@ func (v *Previews) warm(userID, device, k string) {
 	if err != nil {
 		return
 	}
-	made := 0
+	made, dated := 0, 0
 	for _, f := range files {
 		if ctx.Err() != nil {
 			return
@@ -315,6 +352,9 @@ func (v *Previews) warm(userID, device, k string) {
 		if err != nil || !st.Mode().IsRegular() {
 			continue
 		}
+		if !f.TakenRead && v.readTaken(ctx, f, abs) {
+			dated++
+		}
 		dst := v.thumbFile(userID, device, "/"+f.Path, st, ThumbSmall)
 		if _, err := os.Stat(dst); err == nil {
 			continue
@@ -324,7 +364,116 @@ func (v *Previews) warm(userID, device, k string) {
 			made++
 		}
 	}
+	if dated > 0 {
+		v.log.Info("photo dates read", "user_id", userID, "count", dated)
+	}
 	if made > 0 {
 		v.log.Info("thumbnails prepared", "user_id", userID, "count", made)
 	}
+}
+
+// --- gallery: every photo and video, newest first ---
+
+// GalleryItem is a photo or video of one of the user's devices (or clouds).
+type GalleryItem struct {
+	Device string
+	File   domain.LibraryFile
+	Date   time.Time // when taken, else when last modified
+	Source string    // where Date comes from: DateMetadata, DateName or DateFile
+}
+
+const (
+	DateMetadata = "metadata" // the photo's EXIF or the video's creation time
+	DateName     = "name"     // the file name, e.g. IMG-20231014-WA0002.jpg
+	DateFile     = "file"     // the file's modification time
+)
+
+// GalleryMonth counts the items of a month; Offset is where it starts in the list.
+type GalleryMonth struct {
+	Month  string // 2006-01
+	Count  int
+	Offset int
+}
+
+type Gallery struct {
+	Items   []GalleryItem
+	Total   int
+	Months  []GalleryMonth
+	Reading int // dates still being read in the background
+}
+
+// Gallery lists the photos and videos of every device of the user, or of one,
+// by the date they were taken, newest first.
+func (v *Previews) Gallery(ctx context.Context, p domain.Principal, device string, offset, limit int) (Gallery, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	limit = min(limit, 1000)
+	offset = max(offset, 0)
+	devs, err := v.lib.store.LibraryDevices(ctx, p.User.ID)
+	if err != nil {
+		return Gallery{}, err
+	}
+	var all []GalleryItem
+	reading := 0
+	now := time.Now()
+	found := device == ""
+	for _, d := range devs {
+		if device != "" && d.Name != device {
+			continue
+		}
+		found = true
+		files, err := v.lib.store.AllLibraryFiles(ctx, p.User.ID, d.Name)
+		if err != nil {
+			return Gallery{}, err
+		}
+		unread := 0
+		for _, f := range files {
+			if !domain.IsPhotoOrVideo(f.Path) {
+				continue
+			}
+			it := GalleryItem{Device: d.Name, File: f, Date: f.ModTime, Source: DateFile}
+			if !f.TakenAt.IsZero() {
+				it.Date, it.Source = f.TakenAt, DateMetadata
+			} else if t, ok := media.DateFromName(path.Base(f.Path), now); ok {
+				it.Date, it.Source = t, DateName
+			}
+			if !f.TakenRead {
+				unread++
+			}
+			all = append(all, it)
+		}
+		if unread > 0 {
+			reading += unread
+			v.startWarm(p.User.ID, d.Name) // reads them, unless already at it
+		}
+	}
+	if !found {
+		return Gallery{}, errNoDevice
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		if !all[i].Date.Equal(all[j].Date) {
+			return all[i].Date.After(all[j].Date)
+		}
+		if all[i].Device != all[j].Device {
+			return all[i].Device < all[j].Device
+		}
+		return all[i].File.Path < all[j].File.Path
+	})
+	g := Gallery{Total: len(all), Reading: reading, Months: []GalleryMonth{}}
+	for i, it := range all {
+		m := it.Date.In(time.Local).Format("2006-01")
+		if n := len(g.Months); n > 0 && g.Months[n-1].Month == m {
+			g.Months[n-1].Count++
+		} else {
+			g.Months = append(g.Months, GalleryMonth{Month: m, Count: 1, Offset: i})
+		}
+	}
+	if offset < len(all) {
+		g.Items = all[offset:min(offset+limit, len(all))]
+	}
+	if g.Items == nil {
+		g.Items = []GalleryItem{}
+	}
+	return g, nil
 }

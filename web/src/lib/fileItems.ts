@@ -16,6 +16,8 @@ export interface FileItem {
   mtime: string;
   backedUpAt?: string;
   versions?: number;
+  /** The device it belongs to, when a list mixes devices (gallery). */
+  device?: string;
 }
 
 const ext = (name: string) => {

@@ -1335,6 +1335,30 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /v1/gallery:
+    get:
+      operationId: gallery
+      summary: Every photo and video of your devices and clouds, newest first
+      description: |
+        Photos and videos of the plain copies of all your devices (or of
+        `device`), by the date they were taken (from the file's metadata, else
+        from its name, else its modification time). `months` counts each month and gives the
+        offset where it starts, to jump to it. `reading` is how many dates the
+        server is still reading in the background: ask again later for them.
+      parameters:
+        - { name: device, in: query, schema: { type: string } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 200 } }
+      responses:
+        "200":
+          description: A page of the gallery
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Gallery" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /v1/library/{device}/thumb:
     get:
       operationId: libraryThumbnail
@@ -2141,6 +2165,37 @@ components:
                 properties:
                   value: { type: string }
                   help: { type: string }
+
+    Gallery:
+      type: object
+      required: [items, total, months, reading]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [device, path, size, modified_at, date, date_source]
+            properties:
+              device: { type: string }
+              path: { type: string }
+              size: { type: integer, format: int64 }
+              modified_at: { type: string, format: date-time }
+              date: { type: string, format: date-time, description: "When taken, else when last modified." }
+              date_source:
+                type: string
+                enum: [metadata, name, file]
+                description: "Where date comes from: the photo's metadata, its file name (IMG-20231014-WA0002.jpg) or its modification time."
+        total: { type: integer }
+        months:
+          type: array
+          items:
+            type: object
+            required: [month, count, offset]
+            properties:
+              month: { type: string, example: "2026-02" }
+              count: { type: integer }
+              offset: { type: integer }
+        reading: { type: integer }
 
     LibraryFileInfo:
       type: object

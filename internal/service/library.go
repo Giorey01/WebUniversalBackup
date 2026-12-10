@@ -34,6 +34,7 @@ type LibraryStore interface {
 	PendingLibraryImports(ctx context.Context, userID, device string) ([]domain.LibraryPending, error)
 	DropLibraryImport(ctx context.Context, userID, device, path string) error
 	LibraryDevices(ctx context.Context, userID string) ([]domain.LibraryDevice, error)
+	SetLibraryTakenAt(ctx context.Context, userID, device, path, sha string, taken time.Time) error
 	LibraryVersions(ctx context.Context, userID, device, path string) ([]domain.LibraryVersion, error)
 	AllLibraryVersions(ctx context.Context, userID, device string) ([]domain.LibraryVersion, error)
 	DeleteLibraryFiles(ctx context.Context, userID, device string, paths []string) error

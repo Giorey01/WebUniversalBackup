@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ func (c *previewController) routes() []Route {
 		{http.MethodGet, "/v1/library/{device}/thumb", signedIn, c.thumb},
 		{http.MethodGet, "/v1/library/{device}/view", signedIn, c.view},
 		{http.MethodGet, "/v1/library/{device}/info", signedIn, c.info},
+		{http.MethodGet, "/v1/gallery", signedIn, c.gallery},
 	}
 }
 
@@ -164,4 +166,49 @@ func (c *previewController) info(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toFileInfoJSON(d))
+}
+
+type galleryItemJSON struct {
+	Device     string    `json:"device"`
+	Path       string    `json:"path"`
+	Size       int64     `json:"size"`
+	ModifiedAt time.Time `json:"modified_at"`
+	Date       time.Time `json:"date"`
+	DateSource string    `json:"date_source"`
+}
+
+type galleryMonthJSON struct {
+	Month  string `json:"month"`
+	Count  int    `json:"count"`
+	Offset int    `json:"offset"`
+}
+
+type galleryJSON struct {
+	Items   []galleryItemJSON  `json:"items"`
+	Total   int                `json:"total"`
+	Months  []galleryMonthJSON `json:"months"`
+	Reading int                `json:"reading"`
+}
+
+func (c *previewController) gallery(w http.ResponseWriter, r *http.Request) {
+	if !c.ready(w, r) {
+		return
+	}
+	q := r.URL.Query()
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	g, err := c.previews.Gallery(r.Context(), principal(r), q.Get("device"), offset, limit)
+	if err != nil {
+		c.srv.fail(w, r, err)
+		return
+	}
+	out := galleryJSON{Total: g.Total, Reading: g.Reading, Items: make([]galleryItemJSON, len(g.Items)), Months: make([]galleryMonthJSON, len(g.Months))}
+	for i, it := range g.Items {
+		out.Items[i] = galleryItemJSON{Device: it.Device, Path: it.File.Path, Size: it.File.Size,
+			ModifiedAt: it.File.ModTime.UTC(), Date: it.Date.UTC(), DateSource: it.Source}
+	}
+	for i, m := range g.Months {
+		out.Months[i] = galleryMonthJSON(m)
+	}
+	writeJSON(w, http.StatusOK, out)
 }

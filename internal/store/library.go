@@ -10,12 +10,13 @@ import (
 	"github.com/giorey01/webuniversalbackup/internal/domain"
 )
 
-const libraryColumns = `user_id, device, path, size, mtime, sha256, created_at, updated_at, versions`
+const libraryColumns = `user_id, device, path, size, mtime, sha256, created_at, updated_at, versions, taken_at`
 
 func scanLibraryFile(row interface{ Scan(...any) error }) (domain.LibraryFile, error) {
 	var f domain.LibraryFile
 	var mtime, created, updated string
-	err := row.Scan(&f.UserID, &f.Device, &f.Path, &f.Size, &mtime, &f.SHA256, &created, &updated, &f.Versions)
+	var taken sql.NullString
+	err := row.Scan(&f.UserID, &f.Device, &f.Path, &f.Size, &mtime, &f.SHA256, &created, &updated, &f.Versions, &taken)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.LibraryFile{}, ErrNotFound
 	}
@@ -23,6 +24,10 @@ func scanLibraryFile(row interface{ Scan(...any) error }) (domain.LibraryFile, e
 		return domain.LibraryFile{}, err
 	}
 	f.ModTime, f.CreatedAt, f.UpdatedAt = parseTime(mtime), parseTime(created), parseTime(updated)
+	f.TakenRead = taken.Valid
+	if taken.Valid && taken.String != "" {
+		f.TakenAt = parseTime(taken.String)
+	}
 	return f, nil
 }
 
@@ -100,7 +105,8 @@ func (s *Store) SaveLibraryFile(ctx context.Context, f domain.LibraryFile, old *
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (user_id, device, path) DO UPDATE SET
 			size = excluded.size, mtime = excluded.mtime, sha256 = excluded.sha256,
-			updated_at = excluded.updated_at, versions = library_files.versions + ?`,
+			updated_at = excluded.updated_at, versions = library_files.versions + ?,
+			taken_at = CASE WHEN library_files.sha256 = excluded.sha256 THEN library_files.taken_at END`,
 		f.UserID, f.Device, f.Path, f.Size, formatTime(f.ModTime), f.SHA256, ts, ts, bump, bump); err != nil {
 		return err
 	}
@@ -167,6 +173,15 @@ func formatTimeOrEmpty(t time.Time) string {
 		return ""
 	}
 	return formatTime(t)
+}
+
+// SetLibraryTakenAt records when a file was taken (zero: the file has no date),
+// unless its content changed since it was read.
+func (s *Store) SetLibraryTakenAt(ctx context.Context, userID, device, path, sha string, taken time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE library_files SET taken_at = ?
+		WHERE user_id = ? AND device = ? AND path = ? AND sha256 = ?`,
+		formatTimeOrEmpty(taken), userID, device, path, sha)
+	return err
 }
 
 // LibraryDevices summarizes the user's device folders.

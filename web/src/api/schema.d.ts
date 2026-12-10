@@ -867,6 +867,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/gallery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every photo and video of your devices and clouds, newest first
+         * @description Photos and videos of the plain copies of all your devices (or of
+         *     `device`), by the date they were taken (from the file's metadata, else
+         *     from its name, else its modification time). `months` counts each month and gives the
+         *     offset where it starts, to jump to it. `reading` is how many dates the
+         *     server is still reading in the background: ask again later for them.
+         */
+        get: operations["gallery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/library/{device}/thumb": {
         parameters: {
             query?: never;
@@ -1484,6 +1508,34 @@ export interface components {
                     help: string;
                 }[];
             };
+        };
+        Gallery: {
+            items: {
+                device: string;
+                path: string;
+                /** Format: int64 */
+                size: number;
+                /** Format: date-time */
+                modified_at: string;
+                /**
+                 * Format: date-time
+                 * @description When taken, else when last modified.
+                 */
+                date: string;
+                /**
+                 * @description Where date comes from: the photo's metadata, its file name (IMG-20231014-WA0002.jpg) or its modification time.
+                 * @enum {string}
+                 */
+                date_source: "metadata" | "name" | "file";
+            }[];
+            total: number;
+            months: {
+                /** @example 2026-02 */
+                month: string;
+                count: number;
+                offset: number;
+            }[];
+            reading: number;
         };
         LibraryFileInfo: {
             path: string;
@@ -3178,6 +3230,33 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["Error"];
+        };
+    };
+    gallery: {
+        parameters: {
+            query?: {
+                device?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the gallery */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Gallery"];
+                };
+            };
             401: components["responses"]["Error"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["Error"];

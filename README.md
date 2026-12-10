@@ -157,6 +157,16 @@ backup quelle di foto e video si preparano in sottofondo. Il server mostra nel
 browser solo i tipi che riconosce dal contenuto, non dal nome: un file HTML
 chiamato `.jpg` si può solo scaricare.
 
+### Media e Foto
+
+*Media e Foto* mostra tutte le foto e i video delle copie semplici di tutti i
+telefoni e i cloud insieme (o di uno solo), mese per mese, dal più recente; la
+colonna a destra salta a un mese. La data è quella dello scatto, letta dai dati
+della foto (EXIF) o del video; se manca, quella nel nome del file
+(`IMG-20231014-WA0002.jpg`, `Screenshot_20240512-…`); altrimenti la data del file.
+Dopo un backup il server legge le date in sottofondo e la pagina si riordina da
+sola.
+
 ### Eliminare backup
 
 - **Singoli file**: in *Archivio* selezionali e premi *Elimina*. Spariscono dal

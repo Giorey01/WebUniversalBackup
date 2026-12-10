@@ -8,19 +8,21 @@ import PathLine from "./PathLine.vue";
 
 // Full-screen preview of the files of a folder: arrows (or ← →) move between
 // them, «i» shows what is known of the file, earlier versions included.
-const { device, serverFolder = "", fromPhone = false } = defineProps<{
-  device: string;
+const { device = "", serverFolder = "", fromPhone = false } = defineProps<{
+  /** The files' device, unless each file names its own (item.device). */
+  device?: string;
   /** The device's folder on the server, to show each file's path. */
   serverFolder?: string;
   /** A phone backup: show where the file was on the phone. */
-  fromPhone?: boolean;
+  fromPhone?: boolean | ((device: string) => boolean);
 }>();
-const emit = defineEmits<{ deleted: [path: string] }>();
+const emit = defineEmits<{ deleted: [path: string, device: string] }>();
 
 const dialog = useTemplateRef<HTMLDialogElement>("dialog");
 const list = shallowRef<FileItem[]>([]);
 const index = shallowRef(0);
 const item = computed<FileItem | null>(() => list.value[index.value] ?? null);
+const dev = computed(() => item.value?.device ?? device);
 const showInfo = shallowRef(localStorage.getItem("wub.fm.info") === "1");
 watch(showInfo, (v) => localStorage.setItem("wub.fm.info", v ? "1" : "0"));
 
@@ -37,7 +39,7 @@ const kind = computed(() => {
   if (k === "image" || k === "video" || k === "audio" || k === "pdf" || k === "text") return k;
   return item.value?.kind === "folder" ? "other" : (item.value?.kind ?? "other");
 });
-const src = computed(() => (item.value ? viewUrl(device, item.value, version.value) : ""));
+const src = computed(() => (item.value ? viewUrl(dev.value, item.value, version.value) : ""));
 
 let loadSeq = 0;
 watch([item, version], async ([it, ver]) => {
@@ -49,7 +51,7 @@ watch([item, version], async ([it, ver]) => {
     info.value = null;
     infoError.value = "";
     try {
-      const res = await unwrap(api.GET("/v1/library/{device}/info", { params: { path: { device }, query: { path: "/" + it.path } } }));
+      const res = await unwrap(api.GET("/v1/library/{device}/info", { params: { path: { device: it.device ?? device }, query: { path: "/" + it.path } } }));
       if (seq === loadSeq) info.value = res;
     } catch (e) {
       if (seq === loadSeq) infoError.value = errorText(e);
@@ -73,7 +75,7 @@ async function loadText(seq: number) {
 /** The next photo is fetched in the background, so moving on is instant. */
 function preloadNext() {
   const next = list.value[index.value + 1];
-  if (next?.kind === "image") new Image().src = viewUrl(device, next);
+  if (next?.kind === "image") new Image().src = viewUrl(next.device ?? device, next);
 }
 
 function open(it: FileItem, files: FileItem[]) {
@@ -110,8 +112,8 @@ async function remove() {
   if (!it || !confirm(`Eliminare dal server «${it.name}» e le sue versioni precedenti? Il telefono non viene toccato. Non si può annullare.`)) return;
   deleting.value = true;
   try {
-    await unwrap(api.POST("/v1/library/{device}/delete", { params: { path: { device } }, body: { paths: [it.path] } }));
-    emit("deleted", it.path);
+    await unwrap(api.POST("/v1/library/{device}/delete", { params: { path: { device: it.device ?? device } }, body: { paths: [it.path] } }));
+    emit("deleted", it.path, it.device ?? device);
     const rest = list.value.filter((f) => f.path !== it.path);
     list.value = rest;
     if (!rest.length) dialog.value?.close();
@@ -123,8 +125,11 @@ async function remove() {
   }
 }
 
-const origin = computed(() => (fromPhone && item.value ? phoneOrigin(item.value.path) : null));
-const serverPath = computed(() => (serverFolder && item.value ? `${serverFolder}/${device}/${item.value.path}` : ""));
+const origin = computed(() => {
+  const phone = typeof fromPhone === "function" ? fromPhone(dev.value) : fromPhone;
+  return phone && item.value ? phoneOrigin(item.value.path) : null;
+});
+const serverPath = computed(() => (serverFolder && item.value ? `${serverFolder}/${dev.value}/${item.value.path}` : ""));
 const place = computed(() => {
   const m = info.value?.media;
   if (m?.lat == null || m?.lon == null) return null;
@@ -157,13 +162,13 @@ defineExpose({ open });
         <div class="v-title">
           <div class="title-md">{{ item.name }}</div>
           <div class="body-sm">
-            {{ index + 1 }} di {{ list.length }}<template v-if="item.dir"> · {{ item.dir }}</template>
+            {{ index + 1 }} di {{ list.length }}<template v-if="item.device"> · {{ item.device }}</template><template v-if="item.dir"> · {{ item.dir }}</template>
             <template v-if="shownVersion"> · <b>versione del {{ dateTime(shownVersion.archived_at) }}</b></template>
           </div>
         </div>
         <div class="row flush">
           <button v-if="version" type="button" class="small outline" @click="version = undefined">Torna alla versione attuale</button>
-          <a class="icon-btn" :href="downloadUrl(device, item.path, version)" title="Scarica" aria-label="Scarica"><Icon name="download" :size="20" /></a>
+          <a class="icon-btn" :href="downloadUrl(dev, item.path, version)" title="Scarica" aria-label="Scarica"><Icon name="download" :size="20" /></a>
           <button type="button" class="icon-btn" :class="{ on: showInfo }" title="Informazioni (i)" aria-label="Informazioni" :aria-pressed="showInfo" @click="showInfo = !showInfo"><Icon name="info" :size="20" /></button>
           <button type="button" class="icon-btn" title="Elimina dal server" aria-label="Elimina dal server" :disabled="deleting || !!version" @click="remove"><Icon name="trash" :size="20" /></button>
           <button type="button" class="icon-btn" title="Chiudi (Esc)" aria-label="Chiudi" @click="dialog?.close()"><Icon name="x" :size="22" /></button>
@@ -175,7 +180,7 @@ defineExpose({ open });
           <button v-if="index > 0" type="button" class="nav prev" aria-label="Precedente" @click="move(-1)"><Icon name="chevronLeft" :size="28" /></button>
           <template v-if="!failed">
             <img v-if="kind === 'image'" :key="src" :src="src" :alt="item.name" class="media" @error="failed = true" />
-            <video v-else-if="kind === 'video'" :key="src" :src="src" class="media" controls autoplay playsinline :poster="thumbUrl(device, item, 'l', version)" @error="failed = true" />
+            <video v-else-if="kind === 'video'" :key="src" :src="src" class="media" controls autoplay playsinline :poster="thumbUrl(dev, item, 'l', version)" @error="failed = true" />
             <div v-else-if="kind === 'audio'" class="audio-box">
               <Icon name="music" :size="64" />
               <audio :key="src" :src="src" controls autoplay @error="failed = true" />
@@ -187,7 +192,7 @@ defineExpose({ open });
             <Icon :name="kindIcon[item.kind]" :size="64" />
             <p class="title-md">{{ failed ? "Il browser non riesce a mostrare questo file" : "Anteprima non disponibile per questo tipo di file" }}</p>
             <p class="body-sm">{{ bytes(info?.size ?? item.size) }}</p>
-            <a class="button" :href="downloadUrl(device, item.path, version)"><Icon name="download" :size="18" />Scarica</a>
+            <a class="button" :href="downloadUrl(dev, item.path, version)"><Icon name="download" :size="18" />Scarica</a>
           </div>
           <button v-if="index < list.length - 1" type="button" class="nav next" aria-label="Successivo" @click="move(1)"><Icon name="chevron" :size="28" /></button>
         </div>
@@ -210,7 +215,7 @@ defineExpose({ open });
 
           <h4 class="label-md">Dove si trova</h4>
           <dl class="kvs">
-            <dt>Nell'archivio</dt><dd><code>{{ device }}/{{ item.path }}</code></dd>
+            <dt>Nell'archivio</dt><dd><code>{{ dev }}/{{ item.path }}</code></dd>
             <template v-if="origin"><dt>Sul telefono</dt><dd><code>{{ origin.folder }}/</code><template v-if="!origin.sure"> <span class="muted">(probabile)</span></template></dd></template>
           </dl>
           <PathLine v-if="serverPath" label="Sul server" :path="serverPath" />
@@ -231,7 +236,7 @@ defineExpose({ open });
               </div>
               <div class="row flush">
                 <button v-if="info.media.viewable" type="button" class="link body-sm" @click="version = v.version">Vedi</button>
-                <a class="link body-sm" :href="downloadUrl(device, item.path, v.version)">Scarica</a>
+                <a class="link body-sm" :href="downloadUrl(dev, item.path, v.version)">Scarica</a>
               </div>
             </li>
           </ul>
